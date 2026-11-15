@@ -355,8 +355,27 @@ class TaskWorkspace extends HTMLElement {
                 </aside>
                 <main class="main-column">
                     <nav class="workspace-tabs" role="tablist" aria-label="${escapeHTML(t('ui.text.workspace'))}">
-                        ${['tasks', 'plans', 'goals', 'wants'].map((kind, index) => `<button class="workspace-tab" id="${kind}-tab" type="button" role="tab" aria-controls="${kind}-view" aria-selected="${index === 0}" tabindex="${index === 0 ? '0' : '-1'}" data-view="${kind}">${escapeHTML(uiLabel(kind, true))}<span class="nav-count" data-workspace-count="${kind}">0</span></button>`).join('')}
+                        ${['times', 'tasks', 'plans', 'goals', 'wants'].map(kind => `<button class="workspace-tab" id="${kind}-tab" type="button" role="tab" aria-controls="${kind}-view" aria-selected="${kind === 'tasks'}" tabindex="${kind === 'tasks' ? '0' : '-1'}" data-view="${kind}">${escapeHTML(kind === 'times' ? 'Times' : uiLabel(kind, true))}<span class="nav-count" data-workspace-count="${kind}">0</span></button>`).join('')}
                     </nav>
+                    <section id="times-view" role="tabpanel" aria-labelledby="times-tab" hidden>
+                        <div class="times-columns">
+                            <div class="times-column times-today-column">
+                                <div class="list-heading">
+                                    <h2>Today's Tasks</h2>
+                                    <span class="today-count list-count">${escapeHTML(t('ui.text.0Tasks'))}</span>
+                                </div>
+                                <task-sort-controls class="today-sort" aria-label="${escapeHTML(t('ui.text.sortTodayTasks'))}"></task-sort-controls>
+                                <section class="today-task-list" aria-label="${escapeHTML(t('ui.text.todayTasks'))}" aria-live="polite"></section>
+                            </div>
+                            <div class="times-column times-calendars-column">
+                                <div class="list-heading">
+                                    <h2>Connected Calendars</h2>
+                                </div>
+                                <task-time-connector id="times-connector" render-target="#times-calendar-render-target"></task-time-connector>
+                                <div id="times-calendar-render-target" class="times-calendar-render-target"></div>
+                            </div>
+                        </div>
+                    </section>
                     <section id="tasks-view" role="tabpanel" aria-labelledby="tasks-tab">
                     <button class="capture-open" type="button" data-capture-open="tasks" aria-controls="tasks-capture" hidden>${escapeHTML(t('ui.text.newValue', { value7: uiLabel('task', true) }))}</button>
                     <div class="capture-region" id="tasks-capture">
@@ -619,9 +638,10 @@ class TaskWorkspace extends HTMLElement {
     }
 
     setMainView(kind, focus = false) {
-        if (!['tasks', 'plans', 'goals', 'wants'].includes(kind)) return;
+        const views = ['times', 'tasks', 'plans', 'goals', 'wants'];
+        if (!views.includes(kind)) return;
         this.mainView = kind;
-        for (const view of ['tasks', 'plans', 'goals', 'wants']) {
+        for (const view of views) {
             const active = view === kind;
             const tab = this.querySelector(`#${view}-tab`);
             tab.setAttribute('aria-selected', String(active));
@@ -675,15 +695,15 @@ class TaskWorkspace extends HTMLElement {
         this.addEventListener('pointerdown', collapseOutsideCapture, true);
         this.addEventListener('focusin', collapseOutsideCapture, true);
         window.addEventListener('scroll', this.handleCaptureScroll, true);
-        const kinds = ['tasks', 'plans', 'goals', 'wants'];
+        const kinds = ['times', 'tasks', 'plans', 'goals', 'wants'];
         this.querySelectorAll('.workspace-tab').forEach(tab => {
             tab.addEventListener('click', () => this.setMainView(tab.dataset.view));
             tab.addEventListener('keydown', event => {
                 if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
                 event.preventDefault();
                 const index = kinds.indexOf(tab.dataset.view);
-                const next = event.key === 'Home' ? 0 : event.key === 'End' ? 2
-                    : (index + (event.key === 'ArrowLeft' ? 2 : 1)) % 3;
+                const next = event.key === 'Home' ? 0 : event.key === 'End' ? kinds.length - 1
+                    : (index + (event.key === 'ArrowRight' ? 1 : -1) + kinds.length) % kinds.length;
                 this.setMainView(kinds[next], true);
             });
         });
@@ -1385,7 +1405,15 @@ class TaskWorkspace extends HTMLElement {
             this.sortDir = event.detail.sortDir;
             this.renderTasks();
         });
-        this.querySelector('.today-sort').addEventListener('task-sort-change', () => this.renderTodayTasks());
+        this.querySelectorAll('.today-sort').forEach(controls => {
+            controls.addEventListener('task-sort-change', (event) => {
+                const { sortKey, sortDir } = event.detail;
+                this.querySelectorAll('.today-sort').forEach(other => {
+                    if (other !== controls) other.setSort(sortKey, sortDir);
+                });
+                this.renderTodayTasks();
+            });
+        });
         this.querySelector('today-time').addEventListener('today-time-change', event => {
             this.todayTaskColors = new Map(event.detail.tasks.map(task => [task.id, task.color]));
             this.querySelectorAll('task-item').forEach(item => {
@@ -2074,23 +2102,27 @@ class TaskWorkspace extends HTMLElement {
         const controls = this.querySelector('.today-sort');
         const tasks = this.sortedTasks(this.tasks.filter(task => task.today), controls.sortKey, controls.sortDir);
         this.querySelector('today-time').tasks = tasks;
-        const list = this.querySelector('.today-task-list');
-        this.querySelector('.today-count').textContent = `${tasks.length} ${uiLabel(tasks.length === 1 ? 'task' : 'tasks')}`;
-        list.replaceChildren();
-        tasks.forEach(task => list.append(this.createTaskItem(task)));
-        if (!tasks.length) {
-            const empty = document.createElement('div');
-            empty.className = 'empty-state';
-            const title = document.createElement('h3');
-            title.textContent = t('ui.text.planYourDay');
-            const copy = document.createElement('p');
-            copy.textContent = t('ui.text.checkTodayOnATaskToAddItHere');
-            empty.append(title, copy);
-            list.append(empty);
+        this.querySelectorAll('.today-count').forEach(el => {
+            el.textContent = `${tasks.length} ${uiLabel(tasks.length === 1 ? 'task' : 'tasks')}`;
+        });
+        for (const list of this.querySelectorAll('.today-task-list')) {
+            list.replaceChildren();
+            tasks.forEach(task => list.append(this.createTaskItem(task)));
+            if (!tasks.length) {
+                const empty = document.createElement('div');
+                empty.className = 'empty-state';
+                const title = document.createElement('h3');
+                title.textContent = t('ui.text.planYourDay');
+                const copy = document.createElement('p');
+                copy.textContent = t('ui.text.checkTodayOnATaskToAddItHere');
+                empty.append(title, copy);
+                list.append(empty);
+            }
         }
     }
 
     renderCounts() {
+        this.querySelector('[data-workspace-count="times"]').textContent = this.tasks.filter(task => task.today).length;
         for (const kind of ['tasks', 'plans', 'goals', 'wants']) this.querySelector(`[data-workspace-count="${kind}"]`).textContent = this[kind].length;
         this.querySelector('[data-count="all"]').textContent = this.tasks.length;
         this.querySelector('[data-count="open"]').textContent = this.tasks.filter((task) => task.status === 'open' && !task.tabled).length;
@@ -2156,7 +2188,9 @@ class TaskWorkspace extends HTMLElement {
             pills.append(pill);
         }
         const grouped = new Map();
-        const records = this.mainView === 'tasks' ? this.tasks : this.listPlanning(this.mainView);
+        const records = this.mainView === 'tasks' ? this.tasks
+            : this.mainView === 'times' ? this.tasks.filter(task => task.today)
+            : this.listPlanning(this.mainView);
         for (const task of records) {
             for (const item of task.effectiveAssociations || task.associations) {
                 if (!grouped.has(item.type)) grouped.set(item.type, new Map());

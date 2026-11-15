@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>gTools Agent Test Bed</title>
+    <title>TaskTime Agent Test Bed (Google, Microsoft &amp; Apple)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://accounts.google.com/gsi/client" async defer></script>
     <style>
@@ -13,26 +13,87 @@
 </head>
 <body class="bg-gray-50 min-h-screen text-gray-800 flex items-center justify-center p-4">
 
-    <div class="max-w-3xl w-full bg-white rounded-xl shadow-lg overflow-hidden border border-gray-100">
+    <div class="max-w-4xl w-full bg-white rounded-xl shadow-lg overflow-hidden border border-gray-100">
         <!-- Header -->
-        <div class="bg-blue-600 p-6 text-white">
-            <h1 class="text-2xl font-semibold">gTools Agent Test Bed</h1>
-            <p class="text-blue-100 text-sm mt-1">Standalone Google Calendar, Contacts &amp; Tasks + Approval Gate</p>
+        <div class="bg-slate-900 p-6 text-white">
+            <h1 class="text-2xl font-semibold">TaskTime Agent Test Bed</h1>
+            <p class="text-slate-300 text-sm mt-1">Standalone Google, Microsoft &amp; Apple Calendar, Contacts &amp; Tasks + Approval Gate</p>
         </div>
 
         <div class="p-6 space-y-6">
-            <!-- 1. Configuration & Auth -->
+            <!-- 1. TaskTimeConnector Web Component -->
             <section class="space-y-3">
-                <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wider">1. Configuration &amp; OAuth</h2>
-                <div>
-                    <label for="clientId" class="block text-sm font-medium text-gray-700">Google OAuth Client ID</label>
-                    <input type="text" id="clientId" placeholder="1234567890-abcxyz.apps.googleusercontent.com"
-                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border">
-                    <p class="text-xs text-gray-400 mt-1">Authorized for this origin. Scopes: Calendar Events, Contacts, Tasks.</p>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wider">1. TaskTimeConnector</h2>
+                    <span class="text-xs text-gray-400">Click to connect, or click a connected platform to open Calendar / Tasks / Contacts</span>
                 </div>
+                <task-time-connector id="taskTimeConnector"></task-time-connector>
+            </section>
+
+            <!-- 2. Active Platform Configuration & Backup -->
+            <section class="space-y-3 pt-4 border-t border-gray-100">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wider">2. Platform Configuration &amp; Credentials</h2>
+                    <div class="flex items-center gap-2">
+                        <label for="platformSelect" class="text-xs font-semibold text-gray-600 uppercase">Active Platform:</label>
+                        <select id="platformSelect" class="border border-gray-300 rounded-md px-2.5 py-1 text-sm bg-white font-medium">
+                            <option value="google">Google (gTools)</option>
+                            <option value="microsoft">Microsoft (msTools)</option>
+                            <option value="apple">Apple (appleTools)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Google Config -->
+                <div data-cfg="google" class="space-y-2">
+                    <label for="googleClientId" class="block text-sm font-medium text-gray-700">Google OAuth Client ID</label>
+                    <input type="text" id="googleClientId" placeholder="1234567890-abcxyz.apps.googleusercontent.com"
+                        class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border">
+                    <p class="text-xs text-gray-400">Authorized for this origin. Scopes: Calendar Events, Contacts, Tasks.</p>
+                </div>
+
+                <!-- Microsoft Config -->
+                <div data-cfg="microsoft" class="space-y-2 hidden">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label for="msClientId" class="block text-sm font-medium text-gray-700">Microsoft App (Client) ID</label>
+                            <input type="text" id="msClientId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                                class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-teal-500 focus:ring-teal-500 sm:text-sm p-2 border">
+                        </div>
+                        <div>
+                            <label for="msTenantId" class="block text-sm font-medium text-gray-700">Tenant ID</label>
+                            <input type="text" id="msTenantId" placeholder="common"
+                                class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-teal-500 focus:ring-teal-500 sm:text-sm p-2 border">
+                        </div>
+                    </div>
+                    <p class="text-xs text-gray-400">PKCE popup OAuth. Scopes: Calendars.ReadWrite, Contacts.ReadWrite, Tasks.ReadWrite.</p>
+                </div>
+
+                <!-- Apple Config -->
+                <div data-cfg="apple" class="space-y-2 hidden">
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                            <label for="appleIdInput" class="block text-sm font-medium text-gray-700">Apple ID</label>
+                            <input type="email" id="appleIdInput" placeholder="name@icloud.com"
+                                class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-gray-500 focus:ring-gray-500 sm:text-sm p-2 border">
+                        </div>
+                        <div>
+                            <label for="appleAppPasswordInput" class="block text-sm font-medium text-gray-700">App-Specific Password</label>
+                            <input type="password" id="appleAppPasswordInput" placeholder="xxxx-xxxx-xxxx-xxxx"
+                                class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-gray-500 focus:ring-gray-500 sm:text-sm p-2 border">
+                        </div>
+                        <div>
+                            <label for="appleProxyUrlInput" class="block text-sm font-medium text-gray-700">CORS Proxy URL</label>
+                            <input type="url" id="appleProxyUrlInput" placeholder="https://dav-proxy.example.com"
+                                class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-gray-500 focus:ring-gray-500 sm:text-sm p-2 border">
+                        </div>
+                    </div>
+                    <p class="text-xs text-gray-400">Generate an App-Specific Password at <a href="https://account.apple.com/account/manage" target="_blank" rel="noopener" class="underline text-blue-600">account.apple.com/account/manage</a>.</p>
+                </div>
+
                 <div class="flex flex-wrap items-center gap-3">
                     <button id="authBtn" type="button" class="bg-blue-600 text-white hover:bg-blue-700 px-4 py-2 rounded-md font-medium transition-colors shadow-sm text-sm">
-                        Connect Google Account
+                        Connect Account
                     </button>
                     <button id="exportAuthBtn" type="button" class="bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 px-3 py-2 rounded-md font-medium shadow-sm text-sm">Export</button>
                     <button id="importAuthBtn" type="button" class="bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 px-3 py-2 rounded-md font-medium shadow-sm text-sm">Import</button>
@@ -41,9 +102,9 @@
                 </div>
             </section>
 
-            <!-- 2. Direct gTools Quick Tests -->
+            <!-- 3. Direct Platform Quick Tests -->
             <section class="space-y-4 pt-4 border-t border-gray-100">
-                <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wider">2. Direct gTools API</h2>
+                <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wider">3. Direct Platform API</h2>
 
                 <!-- Calendar -->
                 <div class="bg-gray-50 p-3 rounded-lg border border-gray-200 space-y-2">
@@ -68,7 +129,7 @@
 
                 <!-- Tasks -->
                 <div class="bg-gray-50 p-3 rounded-lg border border-gray-200 space-y-2">
-                    <div class="text-xs font-semibold text-gray-600 uppercase">Google Tasks</div>
+                    <div class="text-xs font-semibold text-gray-600 uppercase">Tasks</div>
                     <div class="flex flex-wrap gap-2 items-center">
                         <input id="taskTitle" type="text" placeholder="New task title..." class="border rounded px-2 py-1 text-sm bg-white flex-1 min-w-[160px]">
                         <button data-auth-req id="listTasksBtn" disabled class="disabled:opacity-50 bg-white border border-gray-300 hover:bg-gray-100 px-3 py-1.5 rounded text-sm font-medium">List Tasks</button>
@@ -78,10 +139,10 @@
                 </div>
             </section>
 
-            <!-- 3. Agent Tool Simulator (Approval Gate) -->
+            <!-- 4. Agent Tool Simulator (Approval Gate) -->
             <section class="space-y-3 pt-4 border-t border-gray-100">
                 <div class="flex items-center justify-between">
-                    <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wider">3. Agent Tool Runner (Tests Approval Pop-up)</h2>
+                    <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wider">4. Agent Tool Runner (Tests Approval Pop-up)</h2>
                     <span id="toolEffectBadge" class="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-medium">read-only</span>
                 </div>
                 <div class="flex flex-wrap gap-2">
@@ -96,17 +157,19 @@
                 <textarea id="agentToolArgs" rows="4" class="w-full border border-gray-300 rounded-md p-2 font-mono text-xs bg-gray-50" spellcheck="false"></textarea>
             </section>
 
-            <!-- 4. Live Web Component (getUI) -->
+            <!-- 5. Live Web Component (getUI) -->
             <section class="space-y-3 pt-4 border-t border-gray-100">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wider">4. Live Web Component (getUI)</h2>
+                    <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wider">5. Live Web Component (getUI)</h2>
                     <div class="flex flex-wrap gap-2">
-                        <button data-auth-req id="mountCalDayBtn" disabled class="disabled:opacity-50 bg-blue-50 border border-blue-300 text-blue-700 hover:bg-blue-100 px-3 py-1.5 rounded text-sm font-medium">Calendar.connect(gTools, 'day')</button>
-                        <button data-auth-req id="mountCalWeekBtn" disabled class="disabled:opacity-50 bg-blue-50 border border-blue-300 text-blue-700 hover:bg-blue-100 px-3 py-1.5 rounded text-sm font-medium">Calendar.connect(gTools, 'week')</button>
+                        <button data-auth-req id="mountCalDayBtn" disabled class="disabled:opacity-50 bg-blue-50 border border-blue-300 text-blue-700 hover:bg-blue-100 px-3 py-1.5 rounded text-sm font-medium">Calendar (Day)</button>
+                        <button data-auth-req id="mountCalWeekBtn" disabled class="disabled:opacity-50 bg-blue-50 border border-blue-300 text-blue-700 hover:bg-blue-100 px-3 py-1.5 rounded text-sm font-medium">Calendar (Week)</button>
+                        <button data-auth-req id="mountTasksBtn" disabled class="disabled:opacity-50 bg-emerald-50 border border-emerald-300 text-emerald-700 hover:bg-emerald-100 px-3 py-1.5 rounded text-sm font-medium">Tasks (Mockup)</button>
+                        <button data-auth-req id="mountContactsBtn" disabled class="disabled:opacity-50 bg-purple-50 border border-purple-300 text-purple-700 hover:bg-purple-100 px-3 py-1.5 rounded text-sm font-medium">Contacts (Mockup)</button>
                         <button id="clearUiMountBtn" type="button" class="bg-white border border-gray-300 text-gray-600 hover:bg-gray-50 px-3 py-1.5 rounded text-sm font-medium">Clear</button>
                     </div>
                 </div>
-                <div id="uiMount" class="min-h-[120px] rounded-lg border border-dashed border-gray-300 bg-gray-50/50"></div>
+                <div id="uiMount" class="min-h-[120px] rounded-lg border border-dashed border-gray-300 bg-gray-50/50 p-2"></div>
             </section>
 
             <!-- Output Console -->
@@ -124,17 +187,44 @@
 
     <script type="module">
         import { gTools } from './js/gTools.js';
+        import { msTools } from './js/msTools.js';
+        import { appleTools } from './js/appleTools.js';
         import { Calendar } from './js/calendarUI.js';
+        import { TasksUI, ContactsUI } from './js/taskTimeConnector.js';
+
+        const PROVIDERS = {
+            google: { name: 'Google', tools: gTools },
+            microsoft: { name: 'Microsoft', tools: msTools },
+            apple: { name: 'Apple', tools: appleTools }
+        };
+
+        const connectorEl = document.getElementById('taskTimeConnector');
+        connectorEl.providers = { google: gTools, microsoft: msTools, apple: appleTools };
 
         const consoleEl = document.getElementById('consoleOutput');
-        const clientIdInput = document.getElementById('clientId');
+        const platformSelect = document.getElementById('platformSelect');
+        const googleClientIdInput = document.getElementById('googleClientId');
+        const msClientIdInput = document.getElementById('msClientId');
+        const msTenantIdInput = document.getElementById('msTenantId');
+        const appleIdInput = document.getElementById('appleIdInput');
+        const appleAppPasswordInput = document.getElementById('appleAppPasswordInput');
+        const appleProxyUrlInput = document.getElementById('appleProxyUrlInput');
         const authStatusEl = document.getElementById('authStatus');
+        const authBtn = document.getElementById('authBtn');
         const calDateInput = document.getElementById('calDate');
         const agentToolSelect = document.getElementById('agentToolSelect');
         const agentToolArgs = document.getElementById('agentToolArgs');
         const toolEffectBadge = document.getElementById('toolEffectBadge');
 
         calDateInput.value = new Date().toISOString().slice(0, 10);
+
+        function activePlatform() {
+            return platformSelect.value || 'google';
+        }
+
+        function activeTools() {
+            return PROVIDERS[activePlatform()].tools;
+        }
 
         function logMsg(msg, isError = false) {
             const time = new Date().toLocaleTimeString();
@@ -159,34 +249,75 @@
             document.querySelectorAll('[data-auth-req]').forEach((btn) => { btn.disabled = true; });
         }
 
-        window.addEventListener('gtools:auth-expired', () => {
-            setUnauthenticatedUI('Token expired — reconnect', true);
+        async function refreshActivePlatformUI() {
+            const key = activePlatform();
+            document.querySelectorAll('[data-cfg]').forEach((el) => {
+                el.classList.toggle('hidden', el.dataset.cfg !== key);
+            });
+            authBtn.textContent = `Connect ${PROVIDERS[key].name} Account`;
+
+            const tools = activeTools();
+            const status = await tools.auth.getStatus();
+            if (status.authenticated) setAuthenticatedUI(`${PROVIDERS[key].name}: Connected`);
+            else if (status.expired) setUnauthenticatedUI(`${PROVIDERS[key].name}: Token expired — reconnect`, true);
+            else setUnauthenticatedUI(`${PROVIDERS[key].name}: Not authenticated`);
+
+            populateAgentTools();
+            await connectorEl.refreshStatus();
+        }
+
+        window.addEventListener('gtools:auth-expired', () => refreshActivePlatformUI());
+        window.addEventListener('tasktime:auth-changed', (e) => {
+            if (e.detail?.platform) {
+                logMsg(`${PROVIDERS[e.detail.platform]?.name || e.detail.platform} ${e.detail.connected ? 'connected' : 'disconnected'}.`);
+            }
+            refreshActivePlatformUI();
         });
 
         document.getElementById('clearLogBtn').addEventListener('click', () => { consoleEl.textContent = ''; });
+        platformSelect.addEventListener('change', refreshActivePlatformUI);
 
-        // Client ID persistence
-        clientIdInput.addEventListener('input', () => {
-            gTools.auth.setClientId(clientIdInput.value).catch((err) => logMsg(`Client ID Save Error: ${err.message}`, true));
+        // Credential persistence
+        googleClientIdInput.addEventListener('input', () => {
+            gTools.auth.setClientId(googleClientIdInput.value).catch((err) => logMsg(`Google Client ID Save Error: ${err.message}`, true));
+        });
+        msClientIdInput.addEventListener('input', () => {
+            msTools.auth.setClientId(msClientIdInput.value).catch((err) => logMsg(`Microsoft Client ID Save Error: ${err.message}`, true));
+        });
+        msTenantIdInput.addEventListener('input', () => {
+            msTools.auth.setTenantId(msTenantIdInput.value).catch((err) => logMsg(`Microsoft Tenant ID Save Error: ${err.message}`, true));
         });
 
-        // Connect OAuth
-        document.getElementById('authBtn').addEventListener('click', async () => {
+        // Connect active platform
+        authBtn.addEventListener('click', async () => {
+            const key = activePlatform();
             try {
-                logMsg('Requesting Google OAuth token (Calendar, Contacts, Tasks)...');
-                await gTools.auth.connect({ clientId: clientIdInput.value });
-                logMsg('✅ Authenticated! Token saved in IndexedDB.');
-                setAuthenticatedUI('Authenticated');
+                if (key === 'google') {
+                    logMsg('Requesting Google OAuth token...');
+                    await gTools.auth.connect({ clientId: googleClientIdInput.value });
+                } else if (key === 'microsoft') {
+                    logMsg('Requesting Microsoft Graph OAuth token...');
+                    await msTools.auth.connect({ clientId: msClientIdInput.value, tenantId: msTenantIdInput.value || 'common' });
+                } else {
+                    logMsg('Connecting Apple iCloud CalDAV/CardDAV...');
+                    await appleTools.auth.connect({
+                        appleId: appleIdInput.value,
+                        appPassword: appleAppPasswordInput.value,
+                        proxyUrl: appleProxyUrlInput.value
+                    });
+                }
+                logMsg(`✅ ${PROVIDERS[key].name} authenticated! Credentials saved in IndexedDB.`);
+                await refreshActivePlatformUI();
             } catch (err) {
-                logMsg(`Auth Error: ${err.message}`, true);
+                logMsg(`${PROVIDERS[key].name} Auth Error: ${err.message}`, true);
             }
         });
 
         // Export / Import
         document.getElementById('exportAuthBtn').addEventListener('click', async () => {
             try {
-                await gTools.auth.downloadBackup();
-                logMsg('OAuth credentials exported.');
+                await activeTools().auth.downloadBackup();
+                logMsg(`${PROVIDERS[activePlatform()].name} credentials exported.`);
             } catch (err) {
                 logMsg(`Export Error: ${err.message}`, true);
             }
@@ -198,10 +329,11 @@
             const file = importAuthFile.files[0];
             if (!file) return;
             try {
-                const res = await gTools.auth.importBackup(await file.text());
-                clientIdInput.value = res.clientId;
-                setAuthenticatedUI('Imported credentials');
-                logMsg(`OAuth credentials imported (${res.format}).`);
+                const res = await activeTools().auth.importBackup(await file.text());
+                if (activePlatform() === 'google' && res.clientId) googleClientIdInput.value = res.clientId;
+                if (activePlatform() === 'microsoft' && res.clientId) msClientIdInput.value = res.clientId;
+                await refreshActivePlatformUI();
+                logMsg(`Credentials imported (${res.format}).`);
             } catch (err) {
                 logMsg(`Import Error: ${err.message}`, true);
             } finally {
@@ -209,11 +341,11 @@
             }
         });
 
-        // Direct gTools tests
+        // Direct platform API tests
         document.getElementById('getDayEventsBtn').addEventListener('click', async () => {
             try {
                 const date = calDateInput.value || new Date();
-                const events = await gTools.calendar.getDayEvents(date);
+                const events = await activeTools().calendar.getDayEvents(date);
                 logMsg(`Calendar (${date}): ${events.length} event(s)\n` + JSON.stringify(events.map((e) => ({ id: e.id, summary: e.summary, start: e.start })), null, 2));
             } catch (err) {
                 logMsg(`Calendar Error: ${err.message}`, true);
@@ -224,7 +356,7 @@
             try {
                 const start = new Date();
                 const end = new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000);
-                const events = await gTools.calendar.getEvents({ start, end });
+                const events = await activeTools().calendar.getEvents({ start, end });
                 logMsg(`Calendar (Next 7 days): ${events.length} event(s)\n` + JSON.stringify(events.map((e) => ({ id: e.id, summary: e.summary, start: e.start })), null, 2));
             } catch (err) {
                 logMsg(`Calendar Error: ${err.message}`, true);
@@ -233,11 +365,11 @@
 
         document.getElementById('createEventBtn').addEventListener('click', async () => {
             try {
-                const created = await gTools.calendar.newEvent({
-                    summary: '🤖 gTools Demo Event',
-                    description: 'Created via gTools.calendar.newEvent'
+                const created = await activeTools().calendar.newEvent({
+                    summary: `🤖 ${PROVIDERS[activePlatform()].name} Demo Event`,
+                    description: `Created via ${activePlatform()} calendar.newEvent`
                 });
-                logMsg(`✅ Event created: ${created.id} (${created.htmlLink})`);
+                logMsg(`✅ Event created: ${created.id}`);
             } catch (err) {
                 logMsg(`Calendar Error: ${err.message}`, true);
             }
@@ -246,11 +378,21 @@
         for (const [btnId, mode] of [['mountCalDayBtn', 'day'], ['mountCalWeekBtn', 'week']]) {
             document.getElementById(btnId).addEventListener('click', () => {
                 const mount = document.getElementById('uiMount');
-                const ui = Calendar.connect(gTools, { mode, date: calDateInput.value || new Date() });
+                const ui = Calendar.connect(activeTools(), { mode, date: calDateInput.value || new Date() });
                 mount.replaceChildren(ui);
-                logMsg(`Mounted <calendar-ui> via Calendar.connect(gTools, { mode: '${mode}' }).`);
+                logMsg(`Mounted <calendar-ui> for ${PROVIDERS[activePlatform()].name} (${mode}).`);
             });
         }
+        document.getElementById('mountTasksBtn').addEventListener('click', () => {
+            const mount = document.getElementById('uiMount');
+            mount.replaceChildren(TasksUI.connect(activeTools(), { platform: PROVIDERS[activePlatform()].name }));
+            logMsg(`Mounted <tasks-ui> mockup for ${PROVIDERS[activePlatform()].name}.`);
+        });
+        document.getElementById('mountContactsBtn').addEventListener('click', () => {
+            const mount = document.getElementById('uiMount');
+            mount.replaceChildren(ContactsUI.connect(activeTools(), { platform: PROVIDERS[activePlatform()].name }));
+            logMsg(`Mounted <contacts-ui> mockup for ${PROVIDERS[activePlatform()].name}.`);
+        });
         document.getElementById('clearUiMountBtn').addEventListener('click', () => {
             document.getElementById('uiMount').replaceChildren();
         });
@@ -258,7 +400,7 @@
         document.getElementById('findContactsBtn').addEventListener('click', async () => {
             try {
                 const q = document.getElementById('contactQuery').value.trim();
-                const matches = await gTools.contacts.find(q);
+                const matches = await activeTools().contacts.find(q);
                 logMsg(`Contacts matching "${q}": ${matches.length}\n` + JSON.stringify(matches, null, 2));
             } catch (err) {
                 logMsg(`Contacts Error: ${err.message}`, true);
@@ -267,8 +409,9 @@
 
         document.getElementById('listContactsBtn').addEventListener('click', async () => {
             try {
-                const res = await gTools.contacts.list({ pageSize: 20 });
-                logMsg(`Contacts listed: ${res.connections.length}\n` + JSON.stringify(res.connections, null, 2));
+                const res = await activeTools().contacts.list({ pageSize: 20 });
+                const list = Array.isArray(res) ? res : (res.connections || res.contacts || []);
+                logMsg(`Contacts listed: ${list.length}\n` + JSON.stringify(list, null, 2));
             } catch (err) {
                 logMsg(`Contacts Error: ${err.message}`, true);
             }
@@ -276,7 +419,7 @@
 
         document.getElementById('listTaskListsBtn').addEventListener('click', async () => {
             try {
-                const lists = await gTools.tasks.listLists();
+                const lists = await activeTools().tasks.listLists();
                 logMsg(`Task Lists: ${lists.length}\n` + JSON.stringify(lists, null, 2));
             } catch (err) {
                 logMsg(`Tasks Error: ${err.message}`, true);
@@ -285,8 +428,8 @@
 
         document.getElementById('listTasksBtn').addEventListener('click', async () => {
             try {
-                const items = await gTools.tasks.list('@default');
-                logMsg(`Tasks (@default): ${items.length}\n` + JSON.stringify(items, null, 2));
+                const items = await activeTools().tasks.list();
+                logMsg(`Tasks: ${items.length}\n` + JSON.stringify(items, null, 2));
             } catch (err) {
                 logMsg(`Tasks Error: ${err.message}`, true);
             }
@@ -294,8 +437,8 @@
 
         document.getElementById('createTaskBtn').addEventListener('click', async () => {
             try {
-                const title = document.getElementById('taskTitle').value.trim() || 'gTools Demo Task';
-                const task = await gTools.tasks.create({ title });
+                const title = document.getElementById('taskTitle').value.trim() || `${PROVIDERS[activePlatform()].name} Demo Task`;
+                const task = await activeTools().tasks.create({ title });
                 logMsg(`✅ Task created: ${task.id} — ${task.title}`);
             } catch (err) {
                 logMsg(`Tasks Error: ${err.message}`, true);
@@ -303,43 +446,41 @@
         });
 
         // Agent Tool Runner
+        const today = new Date().toISOString().slice(0, 10);
+        const nextWeek = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
         const SAMPLE_ARGS = {
-            google_calendar_get_events: { start: new Date().toISOString().slice(0, 10), end: new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10) },
-            google_calendar_get_day_events: { date: new Date().toISOString().slice(0, 10) },
-            google_calendar_get_colors: {},
+            google_calendar_get_events: { start: today, end: nextWeek },
+            google_calendar_get_day_events: { date: today },
             google_calendar_new_event: { summary: 'Agent Scheduled Sync', description: 'Created via agent tool with approval' },
             google_calendar_new_scheduled_task: { title: 'Draft launch email', notes: 'Time-blocked on calendar', durationMinutes: 30 },
-            google_calendar_update_event: { eventId: 'EVENT_ID', patch: { summary: 'Updated Title', description: 'Added details', location: 'Zoom' } },
-            google_calendar_delete_event: { eventId: 'EVENT_ID' },
-            google_contacts_find: { query: 'alex' },
-            google_contacts_list: { pageSize: 10 },
-            google_contacts_create: { displayName: 'Alex Example', email: 'alex@example.com' },
-            google_contacts_update: { resourceName: 'people/CONTACT_ID', patch: { phone: '+15550100' } },
-            google_contacts_delete: { resourceName: 'people/CONTACT_ID' },
-            google_contacts_get_labels: {},
-            google_contacts_add_label: { labelResourceName: 'contactGroups/LABEL_ID', contactResourceNames: ['people/CONTACT_ID'] },
-            google_contacts_remove_label: { labelResourceName: 'contactGroups/LABEL_ID', contactResourceNames: ['people/CONTACT_ID'] },
-            google_tasks_list_lists: {},
-            google_tasks_list: { taskListId: '@default', showCompleted: false },
-            google_tasks_find: { query: 'review plan' },
-            google_tasks_create_list: { title: 'Project Launch' },
-            google_tasks_create: { title: 'Review Q4 plan', due: new Date().toISOString().slice(0, 10) },
-            google_tasks_update: { taskId: 'TASK_ID', patch: { title: 'Updated task' } },
-            google_tasks_complete: { taskId: 'TASK_ID' },
+            google_tasks_create: { title: 'Review Q4 plan', due: today },
             google_tasks_move: { taskId: 'TASK_ID', parent: 'PARENT_TASK_ID' },
-            google_tasks_delete: { taskId: 'TASK_ID' }
+            ms_calendar_get_events: { start: today, end: nextWeek },
+            ms_calendar_get_day_events: { date: today },
+            ms_calendar_new_event: { summary: 'Microsoft Graph Sync' },
+            ms_tasks_create: { title: 'Review To Do list', due: today },
+            apple_calendar_get_events: { start: today, end: nextWeek },
+            apple_calendar_get_day_events: { date: today },
+            apple_calendar_new_event: { summary: 'iCloud CalDAV Sync' },
+            apple_tasks_create: { title: 'Review iCloud VTODO', due: today }
         };
 
-        const agentTools = gTools.getAgentTools({ requireApproval: true });
-        for (const tool of agentTools) {
-            const opt = document.createElement('option');
-            opt.value = tool.name;
-            opt.textContent = `${tool.name} (${tool.annotations.requiresApproval ? 'approval required' : 'no approval'})`;
-            agentToolSelect.appendChild(opt);
+        let currentAgentTools = [];
+
+        function populateAgentTools() {
+            currentAgentTools = activeTools().getAgentTools({ requireApproval: true });
+            agentToolSelect.replaceChildren();
+            for (const tool of currentAgentTools) {
+                const opt = document.createElement('option');
+                opt.value = tool.name;
+                opt.textContent = `${tool.name} (${tool.annotations.requiresApproval ? 'approval required' : 'no approval'})`;
+                agentToolSelect.appendChild(opt);
+            }
+            syncSelectedTool();
         }
 
         function syncSelectedTool() {
-            const tool = agentTools.find((t) => t.name === agentToolSelect.value);
+            const tool = currentAgentTools.find((t) => t.name === agentToolSelect.value);
             if (!tool) return;
             agentToolArgs.value = JSON.stringify(SAMPLE_ARGS[tool.name] || {}, null, 2);
             const needsApproval = tool.annotations.requiresApproval;
@@ -351,10 +492,9 @@
                     : 'text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-medium';
         }
         agentToolSelect.addEventListener('change', syncSelectedTool);
-        syncSelectedTool();
 
         document.getElementById('runAgentToolBtn').addEventListener('click', async () => {
-            const tool = agentTools.find((t) => t.name === agentToolSelect.value);
+            const tool = currentAgentTools.find((t) => t.name === agentToolSelect.value);
             if (!tool) return;
             try {
                 const args = JSON.parse(agentToolArgs.value || '{}');
@@ -367,12 +507,14 @@
         });
 
         document.getElementById('testBatchBtn').addEventListener('click', async () => {
-            logMsg('Staging 3 clustered write/delete calls (2s batch window)...');
-            const byName = Object.fromEntries(agentTools.map((t) => [t.name, t]));
+            const key = activePlatform();
+            const prefix = key === 'google' ? 'google' : key === 'microsoft' ? 'ms' : 'apple';
+            logMsg(`Staging 3 clustered ${PROVIDERS[key].name} write/delete calls (2s batch window)...`);
+            const byName = Object.fromEntries(currentAgentTools.map((t) => [t.name, t]));
             const calls = [
-                byName.google_calendar_new_scheduled_task.execute({ title: 'Review Q4 Budget', durationMinutes: 30 }),
-                byName.google_tasks_create.execute({ title: 'Send summary to team', due: new Date().toISOString().slice(0, 10) }),
-                byName.google_calendar_delete_event.execute({ eventId: 'demo-event-id' })
+                byName[`${prefix}_calendar_new_scheduled_task`].execute({ title: 'Review Q4 Budget', durationMinutes: 30 }),
+                byName[`${prefix}_tasks_create`].execute({ title: 'Send summary to team', due: today }),
+                byName[`${prefix}_calendar_delete_event`].execute({ eventId: 'demo-event-id' })
             ];
             const settled = await Promise.allSettled(calls);
             settled.forEach((res, idx) => {
@@ -384,19 +526,22 @@
         // Init from IndexedDB
         window.addEventListener('DOMContentLoaded', async () => {
             try {
-                const savedId = await gTools.auth.getClientId();
-                if (savedId && !clientIdInput.value) clientIdInput.value = savedId;
-                const status = await gTools.auth.getStatus();
-                if (status.authenticated) {
-                    setAuthenticatedUI('Previously Authenticated');
-                    logMsg('Found existing credentials in IndexedDB.');
-                } else if (status.expired) {
-                    setUnauthenticatedUI('Token expired — reconnect', true);
-                    logMsg('Stored OAuth token expired. Click "Connect Google Account" to re-authenticate.', true);
-                } else {
-                    setUnauthenticatedUI('Not authenticated');
-                    logMsg('System initialized. Connect Google Account or import credentials.');
+                const [gId, msId, msTenant, appleCreds] = await Promise.all([
+                    gTools.auth.getClientId(),
+                    msTools.auth.getClientId(),
+                    msTools.auth.getTenantId(),
+                    appleTools.auth.getCredentials()
+                ]);
+                if (gId) googleClientIdInput.value = gId;
+                if (msId) msClientIdInput.value = msId;
+                if (msTenant) msTenantIdInput.value = msTenant;
+                if (appleCreds) {
+                    appleIdInput.value = appleCreds.appleId || '';
+                    appleAppPasswordInput.value = appleCreds.appPassword || '';
+                    appleProxyUrlInput.value = appleCreds.proxyUrl || '';
                 }
+                await refreshActivePlatformUI();
+                logMsg('System initialized for Google, Microsoft, and Apple.');
             } catch (err) {
                 logMsg(`Init Error: ${err.message}`, true);
             }

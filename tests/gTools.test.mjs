@@ -240,3 +240,132 @@ test('getCssCandidateUrls checks same dir, ../css/, then parent dir in order', (
         'https://example.com/app/gTools.css'
     ]);
 });
+
+test('smooth re-auth refreshes expired token silently and coalesces concurrent requests', async () => {
+    const { restore } = withMockBrowser({ token: 'stale-token' });
+    const prevGoogle = globalThis.google;
+    const prevFetch = globalThis.fetch;
+    const prevDispatch = globalThis.dispatchEvent;
+    const prevCustomEvent = globalThis.CustomEvent;
+
+    try {
+        // Mark the stored token as within the 30s pre-expiry refresh window
+        await gTools.auth.setToken('stale-token', 1);
+
+        let tokenRequestCount = 0;
+        const promptValues = [];
+        globalThis.google = {
+            accounts: {
+                oauth2: {
+                    initTokenClient({ callback }) {
+                        return {
+                            requestAccessToken({ prompt }) {
+                                tokenRequestCount += 1;
+                                promptValues.push(prompt);
+                                setTimeout(() => {
+                                    callback({ access_token: 'fresh-token', expires_in: 3600 });
+                                }, 10);
+                            }
+                        };
+                    }
+                }
+            }
+        };
+
+        const seenAuthHeaders = [];
+        globalThis.fetch = async (url, options = {}) => {
+            seenAuthHeaders.push(options.headers?.Authorization);
+            return { ok: true, status: 200, text: async () => JSON.stringify({ items: [] }) };
+        };
+
+        const events = [];
+        globalThis.CustomEvent = class CustomEvent {
+            constructor(type) { this.type = type; }
+        };
+        globalThis.dispatchEvent = (evt) => events.push(evt.type);
+
+        // Trigger two concurrent API calls while token is expired
+        await Promise.all([
+            gTools.tasks.listLists(),
+            gTools.calendar.getColors()
+        ]);
+
+        assert.equal(tokenRequestCount, 1, 'Concurrent expired calls should share one refresh request');
+        assert.deepEqual(promptValues, [''], 'Refresh should use prompt: "" for smooth re-auth');
+        assert.deepEqual(seenAuthHeaders, ['Bearer fresh-token', 'Bearer fresh-token']);
+        assert.ok(events.includes('gtools:auth-refreshed'));
+        assert.equal(await gTools.auth.getToken(), 'fresh-token');
+    } finally {
+        globalThis.google = prevGoogle;
+        globalThis.fetch = prevFetch;
+        globalThis.dispatchEvent = prevDispatch;
+        globalThis.CustomEvent = prevCustomEvent;
+        restore();
+    }
+});
+
+test('smooth re-auth retries once on 401 and falls back to auth-expired if refresh fails', async () => {
+    const { restore } = withMockBrowser({ token: 'revoked-token' });
+    const prevGoogle = globalThis.google;
+    const prevFetch = globalThis.fetch;
+    const prevDispatch = globalThis.dispatchEvent;
+    const prevCustomEvent = globalThis.CustomEvent;
+
+    try {
+        let shouldFailRefresh = false;
+        globalThis.google = {
+            accounts: {
+                oauth2: {
+                    initTokenClient({ callback, error_callback }) {
+                        return {
+                            requestAccessToken() {
+                                if (shouldFailRefresh) {
+                                    error_callback({ message: 'popup_closed_by_user' });
+                                } else {
+                                    callback({ access_token: 'recovered-token', expires_in: 3600 });
+                                }
+                            }
+                        };
+                    }
+                }
+            }
+        };
+
+        const seenAuthHeaders = [];
+        globalThis.fetch = async (url, options = {}) => {
+            seenAuthHeaders.push(options.headers?.Authorization);
+            if (options.headers?.Authorization === 'Bearer revoked-token') {
+                return { ok: false, status: 401, text: async () => '' };
+            }
+            return { ok: true, status: 200, text: async () => JSON.stringify({ items: [{ id: 'cal-1' }] }) };
+        };
+
+        const events = [];
+        globalThis.CustomEvent = class CustomEvent {
+            constructor(type) { this.type = type; }
+        };
+        globalThis.dispatchEvent = (evt) => events.push(evt.type);
+
+        // 1. 401 triggers refresh and succeeds on retry
+        const result = await gTools.calendar.getColors();
+        assert.equal(result.items[0].id, 'cal-1');
+        assert.deepEqual(seenAuthHeaders, ['Bearer revoked-token', 'Bearer recovered-token']);
+
+        // 2. If another 401 happens and refresh fails, token is cleared and gtools:auth-expired fires
+        shouldFailRefresh = true;
+        globalThis.fetch = async () => ({ ok: false, status: 401, text: async () => '' });
+
+        await assert.rejects(
+            () => gTools.calendar.getColors(),
+            /Google session expired or invalid/
+        );
+        assert.ok(events.includes('gtools:auth-expired'));
+        assert.equal(await gTools.auth.getToken(), null);
+    } finally {
+        globalThis.google = prevGoogle;
+        globalThis.fetch = prevFetch;
+        globalThis.dispatchEvent = prevDispatch;
+        globalThis.CustomEvent = prevCustomEvent;
+        restore();
+    }
+});

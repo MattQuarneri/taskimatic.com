@@ -86,6 +86,8 @@ function idbDelete(id) {
     return op;
 }
 
+let activeRefreshPromise = null;
+
 // --- Auth & Credentials ---
 const auth = {
     DEFAULT_SCOPES,
@@ -135,7 +137,7 @@ const auth = {
         return status.authenticated;
     },
 
-    async connect({ clientId, scopes = DEFAULT_SCOPES, prompt = 'consent' } = {}) {
+    async connect({ clientId, scopes = DEFAULT_SCOPES, prompt = '' } = {}) {
         const resolvedClientId = (clientId ?? (await auth.getClientId())).trim();
         if (!resolvedClientId) {
             throw new Error('Google OAuth Client ID is required before connecting.');
@@ -172,6 +174,25 @@ const auth = {
             });
             client.requestAccessToken({ prompt });
         });
+    },
+
+    /**
+     * Smoothly re-request an access token without forcing the consent screen.
+     * Coalesces concurrent refresh calls into a single GIS request.
+     */
+    async refresh({ scopes = DEFAULT_SCOPES, prompt = '' } = {}) {
+        if (activeRefreshPromise) {
+            return activeRefreshPromise;
+        }
+        activeRefreshPromise = auth.connect({ scopes, prompt })
+            .then((tokenResponse) => {
+                notifyAuthRefreshed();
+                return tokenResponse;
+            })
+            .finally(() => {
+                activeRefreshPromise = null;
+            });
+        return activeRefreshPromise;
     },
 
     async exportBackup() {
@@ -223,12 +244,35 @@ function notifyAuthExpired() {
     }
 }
 
-async function fetchAPI(url, options = {}) {
+function notifyAuthRefreshed() {
+    if (typeof globalThis.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        globalThis.dispatchEvent(new CustomEvent('gtools:auth-refreshed'));
+    }
+}
+
+async function tryRefreshToken() {
+    const clientId = await auth.getClientId();
+    const oauth2 = globalThis.google?.accounts?.oauth2;
+    if (!clientId || !oauth2?.initTokenClient) {
+        return false;
+    }
+    try {
+        await auth.refresh({ prompt: '' });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+async function fetchAPI(url, options = {}, { allowRefresh = true } = {}) {
     const status = await auth.getStatus();
     if (status.expired) {
-        await auth.clearToken();
-        notifyAuthExpired();
-        throw new Error('Google OAuth token expired. Please click Connect Google Account to re-authenticate.');
+        const refreshed = allowRefresh ? await tryRefreshToken() : false;
+        if (!refreshed) {
+            await auth.clearToken();
+            notifyAuthExpired();
+            throw new Error('Google OAuth token expired. Please click Connect Google Account to re-authenticate.');
+        }
     }
     const token = await auth.getToken();
     if (!token) {
@@ -244,14 +288,17 @@ async function fetchAPI(url, options = {}) {
     const response = await fetch(url, { ...options, headers });
     if (response.status === 204) return null;
 
-    const text = await response.text();
-    const data = text ? JSON.parse(text) : null;
-
     if (response.status === 401) {
+        if (allowRefresh && await tryRefreshToken()) {
+            return fetchAPI(url, options, { allowRefresh: false });
+        }
         await auth.clearToken();
         notifyAuthExpired();
         throw new Error('Google session expired or invalid. Please click Connect Google Account to re-authenticate.');
     }
+
+    const text = await response.text();
+    const data = text ? JSON.parse(text) : null;
 
     if (!response.ok) {
         const msg = data?.error?.message || `Google API request failed (${response.status})`;
@@ -543,6 +590,22 @@ const contacts = {
         const qs = toQueryString({ pageSize, groupFields });
         const data = await fetchAPI(`${PEOPLE_BASE}/contactGroups${qs}`);
         return data?.contactGroups || [];
+    },
+
+    async createLabel(name) {
+        const trimmed = typeof name === 'string' ? name.trim() : '';
+        if (!trimmed) throw new Error('Label name is required.');
+        return fetchAPI(`${PEOPLE_BASE}/contactGroups`, {
+            method: 'POST',
+            body: JSON.stringify({ contactGroup: { name: trimmed } })
+        });
+    },
+
+    async deleteLabel(labelResourceName) {
+        if (!labelResourceName) throw new Error('labelResourceName is required.');
+        const group = labelResourceName.startsWith('contactGroups/') ? labelResourceName : `contactGroups/${labelResourceName}`;
+        await fetchAPI(`${PEOPLE_BASE}/${group}`, { method: 'DELETE' });
+        return { resourceName: group, deleted: true };
     },
 
     async addLabel(labelResourceName, contactResourceNames) {

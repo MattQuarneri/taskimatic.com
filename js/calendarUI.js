@@ -18,6 +18,8 @@ const FALLBACK_EVENT_COLORS = {
     '11': { background: '#dc2127', foreground: '#ffffff' }
 };
 
+const DRAFT_EVENT_ID = '__draft__';
+
 const COLOR_NAMES = {
     '1': 'Lavender', '2': 'Sage', '3': 'Grape', '4': 'Flamingo',
     '5': 'Banana', '6': 'Tangerine', '7': 'Peacock', '8': 'Graphite',
@@ -136,10 +138,12 @@ function defineCalendarUIElement() {
             this._events = [];
             this._colors = FALLBACK_EVENT_COLORS;
             this._editingEventId = null;
+            this._draftEvent = null;
             this._showCalBox = false;
             this._calBoxMonth = null;
             this._loading = false;
             this._error = '';
+            this._hasInitialScroll = false;
         }
 
         set provider(toolsObj) {
@@ -221,12 +225,69 @@ function defineCalendarUIElement() {
             } finally {
                 this._loading = false;
                 this._render();
-                const scroller = this.shadowRoot?.querySelector('.gc-scroll');
-                if (scroller && !scroller.dataset.scrolled) {
-                    scroller.scrollTop = 7 * 4 * 18;
-                    scroller.dataset.scrolled = '1';
+                if (!this._hasInitialScroll) {
+                    const scroller = this.shadowRoot?.querySelector('.gc-scroll');
+                    if (scroller) {
+                        const now = new Date();
+                        const minutes = now.getHours() * 60 + now.getMinutes();
+                        scroller.scrollTop = Math.max(0, minutes / 15 * 18 - 72);
+                        this._hasInitialScroll = true;
+                    }
                 }
             }
+        }
+
+        scrollToEvent(event) {
+            const scroller = this.shadowRoot?.querySelector('.gc-scroll');
+            if (!scroller || !event) return;
+
+            let boxTop = NaN;
+            if (event.id) {
+                const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                    ? CSS.escape(String(event.id))
+                    : String(event.id).replace(/"/g, '\\"');
+                const box = this.shadowRoot.querySelector(`.gc-event[data-event-id="${escapedId}"]`);
+                if (box) {
+                    boxTop = parseFloat(box.style.top);
+                }
+            }
+            if (!Number.isFinite(boxTop) && event.start?.dateTime) {
+                const dt = new Date(event.start.dateTime);
+                if (!Number.isNaN(dt.getTime())) {
+                    const slot = Math.floor((dt.getHours() * 60 + dt.getMinutes()) / 15);
+                    boxTop = slot * 18;
+                }
+            }
+            if (!Number.isFinite(boxTop)) return;
+
+            const top = Math.max(0, boxTop - 72);
+            this._hasInitialScroll = true;
+            if (typeof scroller.scrollTo === 'function') {
+                scroller.scrollTo({ top, behavior: 'smooth' });
+            } else {
+                scroller.scrollTop = top;
+            }
+        }
+
+        async _revealAndScrollToEvent(event) {
+            const startRaw = event?.start?.dateTime || event?.start?.date;
+            if (startRaw) {
+                const eventDate = event.start?.dateTime
+                    ? new Date(startRaw)
+                    : new Date(`${startRaw}T00:00:00`);
+                if (!Number.isNaN(eventDate.getTime())) {
+                    const eventDayKey = localDateKey(eventDate);
+                    const visibleKeys = new Set(this._rangeBounds().days.map(localDateKey));
+                    if (!visibleKeys.has(eventDayKey)) {
+                        this._date = eventDate;
+                        await this.refresh();
+                        this.scrollToEvent(event);
+                        return;
+                    }
+                }
+            }
+            this._render();
+            this.scrollToEvent(event);
         }
 
         _shift(delta) {
@@ -248,14 +309,27 @@ function defineCalendarUIElement() {
             try {
                 const patch = { summary: newSummary };
                 if (newColorId) patch.colorId = newColorId;
-                const updated = await this._provider.updateEvent(event.id, patch, this._calendarId);
-                const idx = this._events.findIndex((e) => e.id === event.id);
-                if (idx !== -1) this._events[idx] = { ...this._events[idx], ...updated };
-                this._editingEventId = null;
-                this._render();
+                if (event._isDraft) {
+                    const created = await this._provider.newEvent({
+                        ...patch,
+                        start: event.start?.dateTime,
+                        end: event.end?.dateTime
+                    }, this._calendarId);
+                    this._events.push(created);
+                    this._draftEvent = null;
+                    this._editingEventId = null;
+                    await this._revealAndScrollToEvent(created);
+                } else {
+                    const updated = await this._provider.updateEvent(event.id, patch, this._calendarId);
+                    const idx = this._events.findIndex((e) => e.id === event.id);
+                    if (idx !== -1) this._events[idx] = { ...this._events[idx], ...updated };
+                    this._editingEventId = null;
+                    this._render();
+                }
             } catch (err) {
                 this._error = `Save failed: ${err.message}`;
                 this._editingEventId = null;
+                this._draftEvent = null;
                 this._render();
             }
         }
@@ -268,9 +342,12 @@ function defineCalendarUIElement() {
             const widthPct = 100 / totalCols;
             const leftPct = col * widthPct;
 
-            const colorEntry = this._colors[event.colorId] || { background: '#2563eb', foreground: '#ffffff' };
+            const colorEntry = event._isDraft
+                ? { background: '#e5e7eb', foreground: '#111827' }
+                : (this._colors[event.colorId] || { background: '#2563eb', foreground: '#ffffff' });
             const box = document.createElement('div');
-            box.className = 'gc-event';
+            box.className = event._isDraft ? 'gc-event gc-event-draft' : 'gc-event';
+            if (event.id) box.dataset.eventId = String(event.id);
             box.style.top = `${top}px`;
             box.style.height = `${height}px`;
             box.style.left = `calc(${leftPct}% + 2px)`;
@@ -291,18 +368,35 @@ function defineCalendarUIElement() {
                 input.value = event.summary || '';
                 input.setAttribute('aria-label', 'Event title');
 
-                const colorSelect = document.createElement('select');
+                const colorSelect = document.createElement('fieldset');
+                colorSelect.className = 'gc-color-picker';
                 colorSelect.setAttribute('aria-label', 'Event color');
-                const defaultOpt = document.createElement('option');
-                defaultOpt.value = '';
-                defaultOpt.textContent = 'Default';
-                colorSelect.appendChild(defaultOpt);
-                for (const [cid, cname] of Object.entries(COLOR_NAMES)) {
-                    const opt = document.createElement('option');
-                    opt.value = cid;
-                    opt.textContent = cname;
-                    if (event.colorId === cid) opt.selected = true;
-                    colorSelect.appendChild(opt);
+                colorSelect.value = String(event.colorId || '');
+                const colorButtons = [];
+                const options = [['', 'Default'], ...Object.entries(COLOR_NAMES)];
+                for (const [cid, cname] of options) {
+                    const swatch = document.createElement('button');
+                    swatch.type = 'button';
+                    swatch.className = 'gc-color-swatch';
+                    swatch.title = cname;
+                    swatch.setAttribute('aria-label', cname);
+                    swatch.setAttribute('aria-pressed', String(colorSelect.value === cid));
+                    swatch.style.backgroundColor = (this._colors[cid] || FALLBACK_EVENT_COLORS[cid])?.background || '#2563eb';
+                    swatch.textContent = colorSelect.value === cid ? '✓' : '';
+                    swatch.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        colorSelect.value = cid;
+                        const previewColor = this._colors[cid] || FALLBACK_EVENT_COLORS[cid]
+                            || { background: '#2563eb', foreground: '#ffffff' };
+                        box.style.backgroundColor = previewColor.background;
+                        box.style.color = previewColor.foreground;
+                        colorButtons.forEach(([id, button]) => {
+                            button.setAttribute('aria-pressed', String(id === cid));
+                            button.textContent = id === cid ? '✓' : '';
+                        });
+                    });
+                    colorButtons.push([cid, swatch]);
+                    colorSelect.appendChild(swatch);
                 }
 
                 const actions = document.createElement('div');
@@ -324,6 +418,7 @@ function defineCalendarUIElement() {
                 cancelBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
                     this._editingEventId = null;
+                    this._draftEvent = null;
                     this._render();
                 });
                 form.addEventListener('submit', (e) => {
@@ -334,6 +429,7 @@ function defineCalendarUIElement() {
                 input.addEventListener('keydown', (e) => {
                     if (e.key === 'Escape') {
                         this._editingEventId = null;
+                        this._draftEvent = null;
                         this._render();
                     }
                 });
@@ -499,9 +595,10 @@ function defineCalendarUIElement() {
                 .join('');
             const attendeesVal = (event.attendees || []).map((a) => a.email).filter(Boolean).join(', ');
 
+            const isDraft = Boolean(event._isDraft);
             dialog.innerHTML = `
                 <div class="gc-dlg-head">
-                    <h4 id="gc-more-title">Edit Event Details</h4>
+                    <h4 id="gc-more-title">${isDraft ? 'New Event' : 'Edit Event Details'}</h4>
                     ${editUrl ? `<a class="gc-dlg-ext" href="${editUrl}" target="_blank" rel="noopener">Open Externally &#8599;</a>` : ''}
                 </div>
                 <form class="gc-dlg-form">
@@ -518,7 +615,7 @@ function defineCalendarUIElement() {
                     <label>Description<textarea name="description" rows="3"></textarea></label>
                     <div class="gc-dlg-err" hidden></div>
                     <div class="gc-dlg-actions">
-                        <button type="button" class="gc-dlg-delete" data-action="delete">Delete</button>
+                        <button type="button" class="gc-dlg-delete" data-action="delete"${isDraft ? ' hidden' : ''}>Delete</button>
                         <span class="gc-dlg-spacer"></span>
                         <button type="button" data-action="cancel" autofocus>Cancel</button>
                         <button type="submit" class="gc-dlg-save">Save</button>
@@ -533,6 +630,28 @@ function defineCalendarUIElement() {
             form.location.value = event.location || '';
             form.attendees.value = attendeesVal;
             form.description.value = event.description || '';
+
+            const originalDuration = new Date(event.end?.dateTime).getTime() - new Date(event.start?.dateTime).getTime();
+            let duration = !isDraft && originalDuration > 0 ? originalDuration : 15 * 60 * 1000;
+            const updateStart = () => {
+                const start = new Date(form.start.value).getTime();
+                if (!Number.isFinite(start)) return;
+                form.end.value = toLocalInput(start + duration);
+            };
+            const updateEnd = () => {
+                const start = new Date(form.start.value).getTime();
+                const end = new Date(form.end.value).getTime();
+                if (!Number.isFinite(start) || !Number.isFinite(end)) return;
+                if (end < start) {
+                    form.start.value = toLocalInput(end - duration);
+                } else if (end > start) {
+                    duration = end - start;
+                }
+            };
+            form.start.addEventListener('input', updateStart);
+            form.start.addEventListener('change', updateStart);
+            form.end.addEventListener('input', updateEnd);
+            form.end.addEventListener('change', updateEnd);
 
             const errEl = dialog.querySelector('.gc-dlg-err');
             const setBusy = (busy) => {
@@ -574,12 +693,21 @@ function defineCalendarUIElement() {
                     if (form.attendees.value.trim()) {
                         patch.attendees = form.attendees.value.split(',').map((s) => s.trim()).filter(Boolean);
                     }
-                    const updated = await this._provider.updateEvent(event.id, patch, this._calendarId);
-                    const idx = this._events.findIndex((ev) => ev.id === event.id);
-                    if (idx !== -1) this._events[idx] = { ...this._events[idx], ...updated };
-                    this._editingEventId = null;
-                    dialog.close('saved');
-                    this._render();
+                    if (isDraft) {
+                        const created = await this._provider.newEvent(patch, this._calendarId);
+                        this._events.push(created);
+                        this._draftEvent = null;
+                        this._editingEventId = null;
+                        dialog.close('saved');
+                        await this._revealAndScrollToEvent(created);
+                    } else {
+                        const updated = await this._provider.updateEvent(event.id, patch, this._calendarId);
+                        const idx = this._events.findIndex((ev) => ev.id === event.id);
+                        if (idx !== -1) this._events[idx] = { ...this._events[idx], ...updated };
+                        this._editingEventId = null;
+                        dialog.close('saved');
+                        this._render();
+                    }
                 } catch (err) {
                     errEl.textContent = err.message;
                     errEl.hidden = false;
@@ -588,6 +716,132 @@ function defineCalendarUIElement() {
             });
 
             dialog.showModal();
+        }
+
+        _attachDraftSlotHandlers(grid) {
+            const slotPx = 18;
+            const draftSlots = 1; // 15-minute default timebox
+            let previewEl = null;
+            let isDragging = false;
+
+            const ensurePreview = () => {
+                if (!previewEl) {
+                    previewEl = document.createElement('div');
+                    previewEl.className = 'gc-draft-preview';
+                }
+                return previewEl;
+            };
+
+            const removePreview = () => {
+                if (previewEl?.parentNode) previewEl.parentNode.removeChild(previewEl);
+                previewEl = null;
+            };
+
+            const slotFromY = (col, clientY) => {
+                const rect = col.getBoundingClientRect();
+                return Math.max(0, Math.min(96 - draftSlots, Math.floor((clientY - rect.top) / slotPx)));
+            };
+
+            const formatSlotLabel = (dayKey, slot) => {
+                const [y, m, d] = dayKey.split('-').map(Number);
+                const start = new Date(y, m - 1, d, 0, slot * 15, 0, 0);
+                const end = new Date(start.getTime() + draftSlots * 15 * 60 * 1000);
+                const fmt = (dt) => dt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                return `${fmt(start)} – ${fmt(end)}`;
+            };
+
+            const positionPreview = (col, slot, active = false) => {
+                const el = ensurePreview();
+                el.classList.toggle('gc-draft-active', active);
+                el.style.top = `${slot * slotPx}px`;
+                el.style.height = `${draftSlots * slotPx - 2}px`;
+                el.textContent = formatSlotLabel(col.dataset.day, slot);
+                if (el.parentNode !== col) col.appendChild(el);
+            };
+
+            grid.addEventListener('pointermove', (e) => {
+                if (isDragging || e.pointerType !== 'mouse' || this._editingEventId === DRAFT_EVENT_ID) return;
+                if (e.target.closest('.gc-event')) {
+                    removePreview();
+                    return;
+                }
+                const col = e.target.closest('.gc-day-col');
+                if (!col) {
+                    removePreview();
+                    return;
+                }
+                positionPreview(col, slotFromY(col, e.clientY), false);
+            });
+
+            grid.addEventListener('pointerleave', () => {
+                if (!isDragging) removePreview();
+            });
+
+            grid.addEventListener('pointerdown', (e) => {
+                if (e.button !== 0 || e.target.closest('.gc-event')) return;
+                if (this._editingEventId === DRAFT_EVENT_ID) {
+                    this._editingEventId = null;
+                    this._draftEvent = null;
+                    this._render();
+                    return;
+                }
+                const startCol = e.target.closest('.gc-day-col');
+                if (!startCol) return;
+
+                isDragging = true;
+                let targetCol = startCol;
+                let currentSlot = slotFromY(targetCol, e.clientY);
+                const cols = [...grid.querySelectorAll('.gc-day-col')];
+                positionPreview(targetCol, currentSlot, true);
+
+                const onMove = (ev) => {
+                    if (this._mode === 'week') {
+                        const hoveredCol = cols.find((c) => {
+                            const r = c.getBoundingClientRect();
+                            return ev.clientX >= r.left && ev.clientX <= r.right;
+                        });
+                        if (hoveredCol) targetCol = hoveredCol;
+                    }
+                    currentSlot = slotFromY(targetCol, ev.clientY);
+                    positionPreview(targetCol, currentSlot, true);
+                };
+
+                const finish = (cancelled = false) => {
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                    window.removeEventListener('pointercancel', onCancel);
+                    isDragging = false;
+                    removePreview();
+                    if (cancelled) return;
+
+                    const [y, m, d] = targetCol.dataset.day.split('-').map(Number);
+                    const start = new Date(y, m - 1, d, 0, currentSlot * 15, 0, 0);
+                    const end = new Date(start.getTime() + draftSlots * 15 * 60 * 1000);
+                    const draft = {
+                        id: DRAFT_EVENT_ID,
+                        _isDraft: true,
+                        summary: '',
+                        start: { dateTime: start.toISOString() },
+                        end: { dateTime: end.toISOString() }
+                    };
+
+                    if (this._mode === 'day') {
+                        this._draftEvent = draft;
+                        this._editingEventId = DRAFT_EVENT_ID;
+                        this._render();
+                    } else {
+                        this._draftEvent = null;
+                        this._openMoreDialog(draft);
+                    }
+                };
+
+                const onUp = () => finish(false);
+                const onCancel = () => finish(true);
+
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+                window.addEventListener('pointercancel', onCancel);
+            });
         }
 
         _renderCalBox() {
@@ -648,6 +902,7 @@ function defineCalendarUIElement() {
                 : formatWeekHeader(days[0], days[6]);
 
             const root = this.shadowRoot;
+            const prevScrollTop = root.querySelector('.gc-scroll')?.scrollTop;
             root.innerHTML = `
                 <style>
                     :host { display: block; font-family: system-ui, -apple-system, sans-serif; color: #111827; background: #fff; border: 1px solid #e5e7eb; border-radius: 0.75rem; overflow: hidden; }
@@ -675,18 +930,22 @@ function defineCalendarUIElement() {
                     .gc-controls button:hover { background: #f3f4f6; }
                     .gc-controls button[data-active="true"] { background: #2563eb; color: #fff; border-color: #2563eb; }
                     .gc-error { padding: 0.5rem 1rem; background: #fef2f2; color: #b91c1c; font-size: 0.8rem; border-bottom: 1px solid #fecaca; }
-                    .gc-col-headers { display: grid; grid-template-columns: 3.75rem repeat(${days.length}, minmax(0, 1fr)); border-bottom: 1px solid #e5e7eb; background: #fff; }
+                    .gc-col-headers { display: grid; grid-template-columns: 3.75rem repeat(${days.length}, minmax(0, 1fr)); position: sticky; top: 0; z-index: 40; border-bottom: 1px solid #e5e7eb; background: #fff; }
                     .gc-col-head { font: inherit; padding: 0.4rem 0.5rem; text-align: center; font-size: 0.75rem; font-weight: 600; color: #374151; border: none; border-left: 1px solid #f3f4f6; background: transparent; cursor: pointer; }
                     .gc-col-head:hover { background: #f3f4f6; }
                     .gc-col-head[data-today="true"] { color: #2563eb; background: #eff6ff; }
-                    .gc-scroll { max-height: 460px; overflow-y: auto; position: relative; }
+                    .gc-scroll { max-height: 460px; overflow-y: auto; position: relative; scrollbar-gutter: stable; }
                     .gc-grid { display: grid; grid-template-columns: 3.75rem repeat(${days.length}, minmax(0, 1fr)); position: relative; height: ${96 * 18}px; }
                     .gc-times { position: relative; border-right: 1px solid #e5e7eb; background: #fafafa; }
                     .gc-hour-label { position: absolute; right: 0.4rem; font-size: 0.68rem; color: #6b7280; transform: translateY(-50%); }
                     .gc-day-col { position: relative; border-left: 1px solid #f3f4f6; background-image: linear-gradient(to bottom, #e5e7eb 1px, transparent 1px), linear-gradient(to bottom, #f3f4f6 1px, transparent 1px); background-size: 100% 72px, 100% 18px; }
+                    .gc-day-col[data-today="true"] { background-color: #f3f4f6; }
                     .gc-event { position: absolute; border-radius: 0.3rem; padding: 0.15rem 0.45rem 0.15rem 0.35rem; font-size: 0.72rem; line-height: 1.2; overflow: hidden; cursor: grab; box-sizing: border-box; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); display: flex; gap: 0.3rem; align-items: baseline; user-select: none; touch-action: none; }
                     .gc-event-dragging { opacity: 0.85; cursor: grabbing; z-index: 30; box-shadow: 0 10px 18px rgb(0 0 0 / 0.22); }
                     .gc-event-saving { opacity: 0.55; pointer-events: none; filter: grayscale(0.3); }
+                    .gc-event-draft { border: 1px dashed #6b7280; }
+                    .gc-draft-preview { position: absolute; left: 2px; right: 2px; border-radius: 0.3rem; background: rgb(156 163 175 / 0.35); border: 1px dashed #6b7280; color: #374151; font-size: 0.7rem; font-weight: 500; padding: 0.15rem 0.35rem; box-sizing: border-box; pointer-events: none; z-index: 10; display: flex; align-items: center; }
+                    .gc-draft-preview.gc-draft-active { background: rgb(156 163 175 / 0.55); border-style: solid; z-index: 25; }
                     .gc-resize-handle { position: absolute; right: 2px; bottom: 2px; width: 10px; height: 10px; cursor: ns-resize; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; opacity: 0.65; border-radius: 1px; }
                     .gc-resize-handle:hover { opacity: 1; }
                     .gc-event-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -694,6 +953,11 @@ function defineCalendarUIElement() {
                     .gc-event-editing { padding: 0.35rem; box-shadow: 0 8px 16px rgb(0 0 0 / 0.2); }
                     .gc-edit-form { display: flex; flex-direction: column; gap: 0.25rem; width: 100%; }
                     .gc-edit-form input, .gc-edit-form select { font: inherit; font-size: 0.75rem; padding: 0.2rem 0.3rem; border-radius: 0.25rem; border: 1px solid #d1d5db; color: #111827; background: #fff; }
+                    .gc-color-picker { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 0; padding: 6px; border: 0; }
+                    .gc-color-swatch { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; padding: 0; border: 1px solid rgb(0 0 0 / 0.2); border-radius: 50%; cursor: pointer; color: #fff; font-size: 16px; font-weight: 700; text-shadow: 0 1px 3px #111827; }
+                    .gc-color-swatch[aria-pressed="true"] { outline: 2px solid #111827; outline-offset: 2px; }
+                    .gc-color-swatch:focus-visible { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 5px #111827; }
+                    .gc-color-swatch:disabled { cursor: default; opacity: 0.6; }
                     .gc-edit-actions { display: flex; gap: 0.25rem; }
                     .gc-edit-actions button { font: inherit; font-size: 0.7rem; padding: 0.2rem 0.45rem; border-radius: 0.25rem; border: 1px solid #d1d5db; cursor: pointer; background: #fff; color: #111827; }
                     .gc-edit-actions button[type="submit"] { background: #111827; color: #fff; border-color: #111827; }
@@ -719,7 +983,7 @@ function defineCalendarUIElement() {
                     <button type="button" class="gc-heading-btn" data-toggle-calbox="true" title="Toggle month picker">${headerLabel}${this._loading ? ' (Loading...)' : ''} &#9662;</button>
                     <div class="gc-controls">
                         <button type="button" data-nav="-1">&lsaquo; Prev</button>
-                        <button type="button" data-nav="today">Today</button>
+                        <button type="button" data-nav="today">Now</button>
                         <button type="button" data-nav="1">Next &rsaquo;</button>
                         <button type="button" data-mode="day" data-active="${this._mode === 'day'}">Day</button>
                         <button type="button" data-mode="week" data-active="${this._mode === 'week'}">Week</button>
@@ -727,13 +991,13 @@ function defineCalendarUIElement() {
                 </div>
                 ${this._showCalBox ? this._renderCalBox() : ''}
                 ${this._error ? `<div class="gc-error" role="alert"></div>` : ''}
+                <div class="gc-scroll">
                 ${this._mode === 'week' ? `<div class="gc-col-headers"><div></div>${days.map((d) => {
                     const key = localDateKey(d);
                     const isToday = key === localDateKey(new Date());
-                    const label = `${new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(d)} ${d.getDate()}`;
+                    const label = `${new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(d)} · ${ordinalDay(d.getDate())}`;
                     return `<button type="button" class="gc-col-head" data-today="${isToday}" data-col-day="${key}" title="Open Day view">${label}</button>`;
                 }).join('')}</div>` : ''}
-                <div class="gc-scroll">
                     <div class="gc-grid">
                         <div class="gc-times"></div>
                     </div>
@@ -759,12 +1023,17 @@ function defineCalendarUIElement() {
                 const col = document.createElement('div');
                 col.className = 'gc-day-col';
                 col.dataset.day = key;
+                col.dataset.today = this._mode === 'week' && key === localDateKey(new Date());
                 const dayTimed = this._events.filter((ev) => ev.start?.dateTime && localDateKey(new Date(ev.start.dateTime)) === key);
+                if (this._draftEvent && localDateKey(new Date(this._draftEvent.start.dateTime)) === key) {
+                    dayTimed.push(this._draftEvent);
+                }
                 for (const item of layoutOverlappingSlots(dayTimed)) {
                     col.appendChild(this._renderEventBox(item));
                 }
                 grid.appendChild(col);
             }
+            this._attachDraftSlotHandlers(grid);
 
             root.querySelector('[data-toggle-calbox]')?.addEventListener('click', () => {
                 this._showCalBox = !this._showCalBox;
@@ -803,13 +1072,19 @@ function defineCalendarUIElement() {
             root.querySelectorAll('[data-nav]').forEach((btn) => {
                 btn.addEventListener('click', () => {
                     const v = btn.dataset.nav;
-                    if (v === 'today') this.date = new Date();
-                    else this._shift(Number(v));
+                    if (v === 'today') {
+                        this._hasInitialScroll = false;
+                        this.date = new Date();
+                    } else this._shift(Number(v));
                 });
             });
             root.querySelectorAll('[data-mode]').forEach((btn) => {
                 btn.addEventListener('click', () => { this.mode = btn.dataset.mode; });
             });
+            if (Number.isFinite(prevScrollTop) && prevScrollTop > 0) {
+                const scroller = root.querySelector('.gc-scroll');
+                if (scroller) scroller.scrollTop = prevScrollTop;
+            }
         }
     }
 

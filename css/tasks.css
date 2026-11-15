@@ -679,6 +679,13 @@ task-workspace { display: block; min-height: calc(100vh - 24px); }
 .workspace-tab { flex: 1; display: flex; justify-content: center; align-items: center; gap: 8px; padding: 9px 12px; font-weight: 750; font-size: var(--font-base); }
 .workspace-tab[aria-selected="true"] { background: var(--ink); color: white; }
 .workspace-tab[aria-selected="true"] .nav-count { background: rgba(255,255,255,.17); color: white; }
+.times-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.times-column { min-width: 0; display: grid; gap: 12px; }
+.times-column .list-heading h2 { margin: 0; font-size: var(--font-3xl); letter-spacing: -.025em; }
+.times-calendar-render-target { min-width: 0; }
+@media (max-width: 900px) {
+    .times-columns { grid-template-columns: 1fr; }
+}
 .planning-list { display: grid; gap: 14px; margin-top: 18px; }
 .planning-search { margin: 20px 0 12px; }
 .planning-search input { width: 100%; min-height: 37px; height: auto; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); padding: 0 12px; font-size: var(--font-base); }

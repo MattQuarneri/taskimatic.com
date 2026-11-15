@@ -17,6 +17,10 @@ import '../webcomp/plan-item.js';
 import '../webcomp/goal-item.js';
 import '../webcomp/want-item.js';
 import { TaskWorkspace } from '../webcomp/task-workspace.js';
+import '../js/taskTimeConnector.js';
+import { gTools } from './gTools.js';
+import { msTools } from './msTools.js';
+import { appleTools } from './appleTools.js';
 
 await window.i18n.ready;
 installLockInControls();
@@ -24,6 +28,10 @@ installSearcherElement();
 installSessionTimes(formatDuration);
 installBackupTracker();
 customElements.define('task-workspace', TaskWorkspace);
+const timesConnector = typeof document !== 'undefined' ? document.getElementById('times-connector') : null;
+if (timesConnector) {
+    timesConnector.providers = { google: gTools, microsoft: msTools, apple: appleTools };
+}
 installTaskimaticAPI();
 installTaskGuide();
 

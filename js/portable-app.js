@@ -38,6 +38,8 @@ export async function bundleModule(entryURL, readSource = readAsset) {
             exports.push(...names.split(',').map(name => name.trim()));
             return '';
         });
+        source = source.replace(/^export\s+default\s+[a-zA-Z0-9_$]+;?[ \t]*$/gm, '');
+        source = source.replace(/\bimport\.meta\.url\b/g, JSON.stringify(String(url)));
         definitions.push(`const ${id} = await (async () => {\n${bindings.join('\n')}\n${source}\nreturn { ${exports.join(', ')} };\n})();`);
         return id;
     }
