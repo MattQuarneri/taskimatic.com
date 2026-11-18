@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Beta Bug Web Component - Telemetry Demo</title>
+    <style>
+        /* Host page styles (for demonstration purposes only) */
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            margin: 0;
+            padding: 2rem;
+            background-color: #f3f4f6;
+            color: #1f2937;
+            min-height: 100vh;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+        h1 { color: #111827; }
+        p { line-height: 1.6; }
+        
+        /* Demo Interactive Elements */
+        .demo-section {
+            margin-top: 2rem;
+            padding: 1.5rem;
+            border: 1px dashed #cbd5e1;
+            border-radius: 8px;
+            background: #f8fafc;
+        }
+        .demo-actions {
+            display: flex;
+            gap: 1rem;
+            margin-top: 1rem;
+            flex-wrap: wrap;
+        }
+        button.action-btn {
+            background-color: #3b82f6;
+            color: white;
+            border: none;
+            padding: 0.5rem 1rem;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 500;
+        }
+        button.action-btn:hover { background-color: #2563eb; }
+        
+        button.trigger-error {
+            background-color: #ef4444;
+            color: white;
+            border: none;
+            padding: 0.5rem 1rem;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 500;
+        }
+        button.trigger-error:hover { background-color: #dc2626; }
+        
+        a.action-btn { display: inline-block; text-decoration: none; font-size: 0.875rem; }
+        button.reset-btn {
+            background: none;
+            border: 1px solid #cbd5e1;
+            color: #475569;
+            padding: 0.5rem 1rem;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+        .route { margin: 0; }
+        h4 { margin: 1rem 0 0; font-size: 0.9rem; color: #475569; }
+        .toggle { display: flex; gap: 0.5rem; align-items: center; margin-top: 1rem; font-size: 0.9rem; cursor: pointer; }
+
+        input[type="text"] {
+            padding: 0.5rem;
+            border: 1px solid #cbd5e1;
+            border-radius: 4px;
+            width: 250px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>App Telemetry Dashboard</h1>
+        <p>Interact with the elements below. The host application listens to these actions and pushes telemetry data into the <code>&lt;beta-bug&gt;</code> component via its public <code>log()</code> method.</p>
+        
+        <label class="toggle"><input type="checkbox" id="toggle-hide"> <code>hide-until-needed</code> — keep the tab hidden until there's an error or a question</label>
+
+        <div class="demo-section">
+            <h3>Interact to generate telemetry:</h3>
+            <div class="demo-actions">
+                <input type="text" id="demo-input" placeholder="Type something to log events..." />
+                
+                <button class="action-btn" id="btn-save">Save Settings</button>
+                <button class="action-btn" id="btn-api">Simulate API Call</button>
+                
+                <button class="trigger-error" id="btn-error">Trigger Mock Error</button>
+                <button class="trigger-error" id="btn-throw">Throw Uncaught Error</button>
+            </div>
+            <p><small>After interacting, open the Feedback tab on the edge of the screen (drag it to any edge) and submit a report to view the captured event trail in the browser console. Triggering an error turns the tab into a red <strong>Beta Bug</strong> alert that offers to report the captured error.</small></p>
+        </div>
+
+        <div class="demo-section">
+            <h3>Polls &amp; status (from <code>betabug.json</code>):</h3>
+            <p class="route">Current route: <code id="route"></code></p>
+            <h4>Polls</h4>
+            <div class="demo-actions">
+                <a class="action-btn" href="#/home">#/home</a>
+                <a class="action-btn" href="#/settings">#/settings <small>(flap)</small></a>
+                <a class="action-btn" href="#/reports">#/reports <small>(show at first view)</small></a>
+                <button class="action-btn" id="btn-record">Add Record <small>(fires "newRecord" → show)</small></button>
+            </div>
+            <h4>Status</h4>
+            <div class="demo-actions">
+                <a class="action-btn" href="#/beta-feature">#/beta-feature <small>(heartbeat)</small></a>
+                <a class="action-btn" href="#/import">#/import <small>(flap)</small></a>
+                <button class="action-btn" id="btn-sync">Sync trouble <small>(fires "syncTrouble" → wave)</small></button>
+                <button class="action-btn" id="btn-api-status">Status from code</button>
+            </div>
+            <div class="demo-actions">
+                <button class="reset-btn" id="btn-reset-polls">Reset answered polls &amp; dismissed statuses</button>
+            </div>
+            <p><small>A route with a poll turns the tab pink with the word <strong>Question</strong>; a <code>flap</code> rule flaps it until you open it, and <code>show</code> opens the question right away. A status shows its label on the tab, a speech bubble with the message (again on hover), and animates with <code>flap</code>, <code>wave</code> or <code>heartbeat</code>. Questions win over statuses, so answer or snooze them to see a status on the same page. Answers are logged to the console (mock mode).</small></p>
+        </div>
+    </div>
+
+    <!-- The Custom Web Component (mock: log the payload to the console instead of POSTing to /bugreport).
+         With the Betabug API (betabug.openAPI.json / betabug.sql), add e.g.
+           api="https://api.example.com/betabug" app="default"
+         and it fetches its control file from the API, falling back to config="./betabug.json". -->
+    <beta-bug mock config="./betabug.json"></beta-bug>
+    <script src="./webcomp/beta-bug.js"></script>
+
+    <script>
+        /**
+         * Host Application Logic
+         * Demonstrates how to send telemetry data to the widget.
+         */
+        document.addEventListener('DOMContentLoaded', () => {
+            const betaBug = document.querySelector('beta-bug');
+            
+            // Wait for custom element to be defined and upgrade
+            customElements.whenDefined('beta-bug').then(() => {
+                
+                // Log initial page load
+                betaBug.log({ action: 'page_load', details: { path: window.location.pathname } });
+
+                // Track input changes
+                const inputField = document.getElementById('demo-input');
+                inputField.addEventListener('blur', (e) => {
+                    betaBug.log({ 
+                        action: 'input_blur', 
+                        element: 'demo-input', 
+                        length: e.target.value.length 
+                    });
+                });
+
+                // Track standard button clicks
+                document.getElementById('btn-save').addEventListener('click', () => {
+                    betaBug.log({ action: 'button_clicked', target: 'btn-save' });
+                    console.log("Settings saved (mock)");
+                });
+
+                // Track simulated API calls
+                document.getElementById('btn-api').addEventListener('click', () => {
+                    betaBug.log({ action: 'api_request_started', endpoint: '/api/v1/data' });
+                    setTimeout(() => {
+                        betaBug.log({ action: 'api_request_success', endpoint: '/api/v1/data', status: 200 });
+                        console.log("API data loaded (mock)");
+                    }, 500);
+                });
+
+                // Track errors (Console errors are also automatically captured by the component)
+                document.getElementById('btn-error').addEventListener('click', () => {
+                    betaBug.log({ action: 'user_triggered_error', reason: 'Testing error boundaries' });
+                    console.error("Uncaught TypeError: Cannot read properties of null (reading 'dataset')");
+                });
+
+                // Poll events: tell betabug when something poll-worthy happens
+                document.getElementById('btn-record').addEventListener('click', () => {
+                    betaBug.log({ action: 'record_added' });
+                    betaBug.trigger('newRecord');
+                    // Code without a reference to the element can dispatch instead:
+                    // document.dispatchEvent(new CustomEvent('beta-bug-trigger', { detail: 'newRecord' }));
+                });
+                document.getElementById('btn-reset-polls').addEventListener('click', () => betaBug.resetMemory());
+
+                // Status events and statuses from code
+                document.getElementById('btn-sync').addEventListener('click', () => betaBug.trigger('syncTrouble'));
+                document.getElementById('btn-api-status').addEventListener('click', () => betaBug.showStatus({
+                    id: 'demo-maintenance',
+                    label: 'Maintenance',
+                    message: 'Scheduled maintenance tonight at 10pm. Expect a short outage.',
+                    attention: 'heartbeat',
+                    color: '#7c3aed',
+                }));
+
+                // Hide the tab until it's needed (errors / poll questions)
+                const hideToggle = document.getElementById('toggle-hide');
+                hideToggle.checked = betaBug.hasAttribute('hide-until-needed');
+                hideToggle.addEventListener('change', () => betaBug.toggleAttribute('hide-until-needed', hideToggle.checked));
+
+                // Show the current hash route
+                const showRoute = () => { document.getElementById('route').textContent = location.hash || '(none)'; };
+                window.addEventListener('hashchange', showRoute);
+                showRoute();
+
+                // Uncaught exceptions and unhandled rejections are captured too
+                document.getElementById('btn-throw').addEventListener('click', () => {
+                    betaBug.log({ action: 'button_clicked', target: 'btn-throw' });
+                    setTimeout(() => { null.dataset; }, 0);
+                });
+            });
+        });
+    </script>
+</body>
+</html>

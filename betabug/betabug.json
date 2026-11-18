@@ -1,0 +1,67 @@
+{
+  "polls": [
+    {
+      "url": "monytyme.html#/app/cards/details",
+      "polls": [{ "p": "T1", "q": "Do you track transactions?", "a": ["Yes", "Maybe", "Not Likely", "No"] }],
+      "attention": "flap"
+    },
+    {
+      "url": "monytyme.html#/app/cashflows/clocks",
+      "polls": [{ "p": "C1", "q": "What do you think of the clocks?", "a": ["They're Fun", "Meh", "{free_text}"] }],
+      "attention": "show_at_first_view"
+    },
+    {
+      "event": "newRecord",
+      "polls": [{ "p": "NR4", "q": "Can you think of a missing category?", "a": ["No", "{free_text}"] }],
+      "attention": "show"
+    },
+
+    {
+      "url": "betabug.html#/settings",
+      "polls": [
+        { "p": "DEMO-S1", "q": "Was it easy to find Settings?", "a": ["Easy", "OK", "Hard"] },
+        { "p": "DEMO-S2", "q": "Which setting do you wish existed?", "a": ["{free_text}"] }
+      ],
+      "attention": "flap"
+    },
+    {
+      "url": "betabug.html#/reports",
+      "polls": [{ "p": "DEMO-R1", "q": "How useful are these reports?", "a": ["Very", "Somewhat", "Not really", "{free_text}"] }],
+      "attention": "show_at_first_view"
+    }
+  ],
+
+  "status": [
+    {
+      "id": "cards-buggy",
+      "url": "monytyme.html#/app/cards/*",
+      "message": "We know this feature is buggy right now",
+      "label": "Heads up",
+      "attention": "heartbeat"
+    },
+
+    {
+      "id": "demo-beta-feature",
+      "url": "betabug.html#/beta-feature",
+      "message": "We know this feature is buggy right now. Thanks for bearing with us!",
+      "label": "Heads up",
+      "attention": "heartbeat"
+    },
+    {
+      "id": "demo-import-limit",
+      "url": "betabug.html#/import",
+      "message": "During the beta, imports are limited to 500 rows.",
+      "label": "Beta limit",
+      "attention": "flap",
+      "color": "#0d9488"
+    },
+    {
+      "id": "demo-sync",
+      "event": "syncTrouble",
+      "message": "Sync is running slowly. Your changes are saved on this device.",
+      "label": "Sync issue",
+      "attention": "wave",
+      "color": "#2563eb"
+    }
+  ]
+}
