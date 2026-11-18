@@ -270,8 +270,8 @@ function buildVEventICS({ uid, summary, description, location, start, end, color
         `UID:${uid}`,
         `DTSTAMP:${formatICSDateTime(new Date())}`,
         `SUMMARY:${escapeICS(summary)}`,
-        `DTSTART:${formatICSDateTime(start)}`,
-        `DTEND:${formatICSDateTime(end)}`
+        /^\d{4}-\d{2}-\d{2}$/.test(String(start)) ? `DTSTART;VALUE=DATE:${String(start).replace(/-/g, '')}` : `DTSTART:${formatICSDateTime(start)}`,
+        /^\d{4}-\d{2}-\d{2}$/.test(String(end)) ? `DTEND;VALUE=DATE:${String(end).replace(/-/g, '')}` : `DTEND:${formatICSDateTime(end)}`
     ];
     if (description) lines.push(`DESCRIPTION:${escapeICS(description)}`);
     if (location) lines.push(`LOCATION:${escapeICS(location)}`);
@@ -427,7 +427,7 @@ const calendar = {
         const endDate = end ? new Date(end) : new Date(startDate.getTime() + 60 * 60 * 1000);
         const colUrl = await resolveCollectionUrl('caldav', calendarId);
         const href = `${colUrl}/${encodeURIComponent(uid)}.ics`;
-        const ics = buildVEventICS({ uid, summary, description, location, start: startDate, end: endDate, colorId });
+        const ics = buildVEventICS({ uid, summary, description, location, start: /^\d{4}-\d{2}-\d{2}$/.test(String(start)) ? start : startDate, end: /^\d{4}-\d{2}-\d{2}$/.test(String(end)) ? end : endDate, colorId });
         await fetchDAV(href, {
             method: 'PUT',
             headers: { 'Content-Type': 'text/calendar; charset=utf-8' },

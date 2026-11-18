@@ -43,11 +43,15 @@ and stores the bytes in `taskimatic/FileRepo` in OPFS. The association stores a
 content-based ID, filename, MIME type, and size. Filename pills open the floating
 viewer; Markdown and JavaScript previews use JSONMD.
 
-Under Settings, use **Export files as ZIP** and **Import files from ZIP** to back
-up or restore FileRepo. ZIP imports merge files and preserve IDs. FileRepo ZIPs
-contain a manifest and file bytes; export workspace JSON separately to preserve
-tasks and their associations. Workspace JSON and portable HTML contain file
-references, so transfer both backups when moving to another browser or origin.
+Use **Import data** or **Export data** to back up or restore the workspace.
+When FileRepo contains files, a choice offers **Includes Associated Files**
+(unchecked by default). Unchecked uses workspace JSON; checked uses a ZIP
+containing `taskimatic-data.json` and `taskimatic-files.zip` (the FileRepo manifest
+and bytes). ZIP imports merge records and files, preserving attachment IDs.
+An empty FileRepo skips the choice and exports JSON; its import picker also
+accepts ZIP so a fresh browser can restore a full backup. Workspace JSON and
+portable HTML contain file references only, so use the combined ZIP when moving
+uploaded files to another browser or origin.
 Archive imports validate sizes, checksums, IDs, and paths before writing. ZIPs
 use standard STORE entries and support DEFLATE on import (256 MB archive limit).
 The programmatic API is `window.taskimatic.fileRepo` (`put`, `get`, `list`,
@@ -253,3 +257,17 @@ switches commit their related task records in one storage batch, with memory
 published after save success. This queue does not resolve stale writes between
 separate browser tabs, exactly-once retries, or a failed IndexedDB recovery copy
 after an OPFS commit; these remain launch-readiness work.
+
+### Calendar connector configuration
+
+Set the public application settings in `authIDs.json`: `google.clientId`,
+`microsoft.clientId`, `microsoft.tenantId` (or `common`), and `apple.proxyUrl`.
+The connector loads this file when it starts and uses configured values before
+previously saved values. When an ID or proxy is absent, the corresponding setup
+field remains available. Configure the OAuth registrations and permitted site
+origin/redirect URI with the providers; adding IDs alone does not register an app.
+The Apple proxy handles authenticated iCloud requests and must be trusted. Users
+can override the default proxy URL in the Apple connection dialog. See
+`cloud.html` for self-hosting options and local AI connection guidance.
+This file is served to browsers: do not put client secrets, access tokens, Apple
+passwords, or other private credentials in it. Reload the page after changing it.

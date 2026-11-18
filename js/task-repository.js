@@ -70,7 +70,7 @@ class TaskRepository {
         }
 
         const counts = await Promise.all(WORKSPACE_COLLECTIONS.map(kind => this.all(kind)));
-        if (counts.every(records => !records.length)) {
+        if (counts.every(records => !records.length) && !globalThis.localStorage?.getItem('taskimatic:skip-seed')) {
             try {
                 const seed = JSON.parse(document.getElementById('taskimatic-seed')?.textContent || '[]');
                 const snapshot = normalizeWorkspaceSnapshot(seed, normalizeTask);

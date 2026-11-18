@@ -427,7 +427,17 @@
       "noGoal": "No goal",
       "plansForGoal": "Plans for this goal",
       "goalsAndPlansFromWant": "Goals and plans from this want",
-      "turnWantIntoGoal": "Turn this want into a goal"
+      "turnWantIntoGoal": "Turn this want into a goal",
+      "includeAssociatedFiles": "Includes Associated Files",
+      "jsonDataFileHint": "a JSON data file will be used",
+      "zipDataFileHint": "a ZIP file which includes files you uploaded into the app will be used",
+      "ok": "OK",
+      "clearAllData": "Clear All Data",
+      "clearAllDataConfirm": "This will clear all your taskimatic data from the browser. If you have not exported your data it will all be lost. Proceed?",
+      "yes": "Yes",
+      "no": "No",
+      "dataTransferFailed": "Data {action} failed: {error}",
+      "invalidDataZip": "Choose a Taskimatic data ZIP containing workspace data and associated files."
     }
   },
   "error": {

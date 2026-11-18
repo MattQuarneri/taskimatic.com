@@ -9,6 +9,7 @@ export class TaskGuide extends HTMLElement {
         super();
         this.attachShadow({ mode: 'open' });
         this.mode = 'tap';
+        this.useAI = false;
         this.step = null;
         this.parentId = '';
         this.busy = false;
@@ -61,6 +62,8 @@ export class TaskGuide extends HTMLElement {
                 .modes button[aria-pressed="true"], .primary { color: white; background: var(--ink, #18242b); }
                 .primary:hover { background: var(--blue, #315f91); }
                 label { display: grid; gap: 5px; margin: 12px 0; }
+                .ai-choice { display: flex; align-items: center; gap: 8px; }
+                .ai-choice input { width: auto; }
                 textarea, input, select { width: 100%; min-width: 0; padding: 9px; border: 1px solid var(--line, #cfc8b8); border-radius: 7px; background: var(--panel, #fffdf7); }
                 textarea { min-height: 75px; resize: vertical; }
                 textarea[readonly] { min-height: 150px; }
@@ -106,24 +109,27 @@ export class TaskGuide extends HTMLElement {
         this.step = null;
         this.status();
         this.body.innerHTML = `
-            <p>Welcome to taskimatic. Get started by identifying what you want to achieve. We'll take it from there...</p>
-            <p class="path">Wants → Goals → Plans → Tasks</p>
-            <p class="muted">“I want more breathing room” → “Get my commitments to fit within four workdays” → “Audit and simplify my commitments” → “Organize commitments, time them out, make them fit my time boxes.”</p>
-            <p>How would you like to work with your taskimatic agent?</p>
-            <div class="modes" role="group" aria-label="Assistant input mode">${['type', 'talk', 'tap'].map(mode => `<button type="button" data-mode="${mode}" aria-pressed="${this.mode === mode}">${mode[0].toUpperCase() + mode.slice(1)}</button>`).join('')}</div>
-            <p class="mode-help muted"></p>
-            <div class="choices">${PROCESS_STEPS.map(step => `<button type="button" data-step="${step.id}">${html(step.label)}<small>${html(step.question)}</small></button>`).join('')}</div>
-            <p class="muted">You can fill in the guide yourself, or pass a process prompt to your connected assistant. Nothing is saved until you choose to save.</p>
+            <p>Welcome to Taskimatic. Start with what you want to change, or list the tasks already on your mind. You can work in either direction.</p>
+            <p class="path">Want (<em>Witness A Necessary Truth</em>) ↔ Goal (<em>Get One Achievable Landmark</em>) ↔ Plan (<em>Procedurally List Actions Necessary</em>) ↔ Task (<em>The Action-Specific Keys</em>)</p>
+            <p class="muted">A Want names a desired change and may need several Goals to become true. Each Goal is a clear outcome; a Plan describes an approach; Tasks are concrete actions.</p>
+            <label class="ai-choice"><input type="checkbox" ${this.useAI ? 'checked' : ''}> Use AI to talk through my choice</label>
+            <div class="choices">${PROCESS_STEPS.filter(step => step.startup).map(step => `<button type="button" data-step="${step.id}">${html(step.label)}<small>${html(step.question)}</small></button>`).join('')}</div>
+            <p class="muted">Without AI, the guide helps you shape and review each record. Nothing is saved until you choose to save.</p>
             <div class="actions"><button class="later" type="button">Explore on my own</button></div>`;
-        const explainMode = () => {
-            this.body.querySelector('.mode-help').textContent = { type: 'Type a free-form answer and refine it in conversation.', talk: 'Speak naturally with your assistant’s voice or walkie-talkie mode. Voice is provided by your connected assistant.', tap: 'Choose a process below. Your assistant can guide it with short choices and room for your own answer.' }[this.mode];
-        };
-        this.body.querySelectorAll('[data-mode]').forEach(button => button.addEventListener('click', () => {
-            this.mode = button.dataset.mode;
-            this.body.querySelectorAll('[data-mode]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
-            explainMode();
-        }));
-        explainMode();
+        this.body.querySelector('.ai-choice input').addEventListener('change', async event => {
+            this.useAI = event.target.checked;
+            if (!this.useAI) { this.status(); return; }
+            this.status('Connecting to your assistant…');
+            try {
+                if (!window.ensureTaskAssistant) throw new Error('The assistant is unavailable in this copy of Taskimatic.');
+                await window.ensureTaskAssistant();
+                if (this.useAI) this.status('Assistant ready. Choose where to begin.');
+            } catch (error) {
+                this.useAI = false;
+                event.target.checked = false;
+                this.status(error.message, true);
+            }
+        });
         this.body.querySelectorAll('[data-step]').forEach(button => button.addEventListener('click', () => this.chooseStep(button.dataset.step)));
         this.body.querySelector('.later').addEventListener('click', () => this.close());
     }
@@ -131,16 +137,87 @@ export class TaskGuide extends HTMLElement {
     async chooseStep(id, parentId = '') {
         const step = PROCESS_STEPS.find(item => item.id === id);
         if (!step || this.busy) return;
+        if (this.useAI) {
+            this.busy = true;
+            this.status('Opening your assistant…');
+            try {
+                if (!window.ensureTaskAssistant) throw new Error('The assistant is unavailable in this copy of Taskimatic. Uncheck Use AI to continue here.');
+                await window.ensureTaskAssistant();
+                this.close();
+                await this.api.prompts.start(id, { mode: 'tap' });
+            } catch (error) {
+                if (!this.dialog.open) this.open();
+                this.status(error.message, true);
+            } finally { this.busy = false; }
+            return;
+        }
         this.step = step;
         this.parentId = parentId;
         this.status('Loading…');
         try {
+            if (['infer-plans', 'infer-goals', 'infer-wants'].includes(id)) {
+                const sourceKind = { 'infer-plans': 'Tasks', 'infer-goals': 'Plans', 'infer-wants': 'Goals' }[id];
+                this.sources = await this.api.tools.call(`list${sourceKind}`);
+                this.renderReverse();
+                this.status();
+                return;
+            }
             const parents = step.parentKind ? await this.api.tools.call(`list${entity(step.parentKind)}s`) : [];
             if (this.step !== step) return;
             this.parents = parents;
             this.renderDraft();
             this.status();
         } catch (error) { this.status(error.message, true); }
+    }
+
+    renderReverse() {
+        const step = this.step;
+        const source = { 'infer-plans': 'tasks', 'infer-goals': 'plans', 'infer-wants': 'goals' }[step.id];
+        const selected = this.sourceIds || [];
+        this.body.innerHTML = `<h3 tabindex="-1">${html(step.question)}</h3><p>${html(step.hint)}</p><p>Select the ${source} that belong together. You can repeat this for another group.</p><form>
+            <fieldset><legend>From these ${source}</legend>${this.sources.map(item => `<label class="ai-choice"><input type="checkbox" name="sourceId" value="${html(item.id)}" ${selected.includes(item.id) ? 'checked' : ''}> ${html(item.text)}</label>`).join('')}</fieldset>
+            ${step.fields.map(field => `<label>${html(field.label)}<textarea name="${field.key}" ${field.required ? 'required' : ''}>${html(this.reverseDraft?.[field.key])}</textarea></label>`).join('')}
+            <div class="actions"><button class="primary" type="submit">Review ${entity(step.kind).toLowerCase()}</button><button class="back" type="button">Back</button></div></form>`;
+        this.body.querySelector('form').addEventListener('submit', event => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const ids = new FormData(form).getAll('sourceId');
+            if (!ids.length) { this.status(`Select at least one ${source.slice(0, -1)}.`, true); return; }
+            this.sourceIds = ids;
+            this.reverseDraft = Object.fromEntries(step.fields.map(field => [field.key, form.elements[field.key].value.trim()]));
+            this.body.innerHTML = `<h3 tabindex="-1">Review ${entity(step.kind).toLowerCase()}</h3><p>${html(this.reverseDraft.text)}</p><p>Link ${ids.length} ${source} to this ${entity(step.kind).toLowerCase()}?</p><div class="actions"><button class="save primary" type="button">Save and link</button><button class="edit" type="button">Edit</button></div>`;
+            this.body.querySelector('.save').addEventListener('click', () => this.saveReverse());
+            this.body.querySelector('.edit').addEventListener('click', () => this.renderReverse());
+        });
+        this.body.querySelector('.back').addEventListener('click', () => this.showWelcome());
+        this.body.querySelector('h3').focus();
+    }
+
+    async saveReverse() {
+        if (this.busy) return;
+        this.busy = true;
+        const step = this.step;
+        const spec = { 'infer-plans': ['createPlan', 'updateTask', 'planId'], 'infer-goals': ['createGoal', 'updatePlan', 'goalId'], 'infer-wants': ['createWant', 'updateGoal', 'wantId'] }[step.id];
+        this.body.querySelector('.save').disabled = true;
+        try {
+            const record = this.pendingReverseRecord || await this.api.tools.call(spec[0], { input: this.reverseDraft });
+            this.pendingReverseRecord = record;
+            const linked = [];
+            for (const id of this.sourceIds) {
+                try { await this.api.tools.call(spec[1], { id, patch: { [spec[2]]: record.id } }); linked.push(id); }
+                catch (error) {
+                    this.sourceIds = this.sourceIds.filter(sourceId => !linked.includes(sourceId));
+                    this.status(`${linked.length} linked; ${this.sourceIds.length} remain. ${error.message}`, true);
+                    this.body.querySelector('.save').disabled = false;
+                    return;
+                }
+            }
+            this.sourceIds = null;
+            this.reverseDraft = null;
+            this.pendingReverseRecord = null;
+            this.showSaved(record);
+        } catch (error) { this.status(error.message, true); this.body.querySelector('.save').disabled = false; }
+        finally { this.busy = false; }
     }
 
     renderDraft(draft = {}) {
@@ -152,14 +229,7 @@ export class TaskGuide extends HTMLElement {
                 ${step.parentKind ? `<label>From this ${entity(step.parentKind).toLowerCase()}<select name="parentId" required><option value="">Choose a ${entity(step.parentKind).toLowerCase()}</option>${this.parents.map(parent => `<option value="${html(parent.id)}" ${parent.id === this.parentId ? 'selected' : ''}>${html(parent.text)}</option>`).join('')}</select></label>${this.parents.length ? '' : '<p class="muted">Create a parent first to keep this work connected.</p><button class="parent-first" type="button">Start one step earlier</button>'}` : ''}
                 ${step.fields.map(field => `<label>${html(field.label)}${field.type === 'date' ? `<input type="date" name="${field.key}" value="${html(draft[field.key])}">` : `<textarea name="${field.key}" ${field.required ? 'required maxlength="1000"' : `maxlength="${field.key === 'notes' || field.key === 'successCriteria' ? 10000 : 50000}"`}>${html(draft[field.key])}</textarea>`}</label>`).join('')}
                 <div class="actions"><button class="review primary" type="submit">Review draft</button><button class="back" type="button">Choose another process</button></div>
-            </form>
-            <details><summary>Use this process with my assistant</summary>
-                <p class="connection muted"></p>
-                <p class="muted">The prompt includes the selected parent and your draft. Your assistant receives them when you send or paste it.</p>
-                <div class="actions"><button class="send" type="button">Send to assistant</button><button class="preview" type="button">Prepare prompt</button></div>
-                <label class="prompt-output" hidden>Process prompt<textarea readonly aria-label="Prepared process prompt"></textarea></label>
-                <button class="copy" type="button" hidden>Copy prompt</button>
-            </details>`;
+            </form>`;
         const form = this.body.querySelector('form');
         form.addEventListener('submit', event => {
             event.preventDefault();
@@ -168,18 +238,13 @@ export class TaskGuide extends HTMLElement {
             delete values.parentId;
             values.text = values.text.trim();
             if (!values.text) { this.status('Give this draft a title before reviewing.', true); return; }
+            if (step.id === 'capture-tasks') {
+                values.text = values.text.split(/\r?\n/).map(text => text.trim()).filter(Boolean).join('\n');
+            }
             this.renderReview(values);
         });
         this.body.querySelector('.back').addEventListener('click', () => this.showWelcome());
-        this.body.querySelector('.parent-first')?.addEventListener('click', () => this.chooseStep(PROCESS_STEPS[PROCESS_STEPS.indexOf(step) - 1].id));
-        this.body.querySelector('.preview').addEventListener('click', () => this.preparePrompt(false));
-        this.body.querySelector('.send').addEventListener('click', () => this.preparePrompt(true));
-        this.body.querySelector('.copy').addEventListener('click', async () => {
-            const output = this.body.querySelector('.prompt-output textarea');
-            try { await navigator.clipboard.writeText(output.value); this.status('Prompt copied. Paste it into your assistant.'); }
-            catch { output.focus(); output.select(); this.status('Select and copy the prompt above.'); }
-        });
-        this.updateAgentButton();
+        this.body.querySelector('.parent-first')?.addEventListener('click', () => this.chooseStep({ wants: 'clarify-want', goals: 'clarify-goals', plans: 'clarify-plans' }[step.parentKind]));
         this.body.querySelector('h3').focus();
     }
 
@@ -218,6 +283,14 @@ export class TaskGuide extends HTMLElement {
         const step = this.step;
         const parent = this.parents.find(item => item.id === this.parentId);
         this.status();
+        if (step.id === 'capture-tasks') {
+            const tasks = draft.text.split('\n');
+            this.body.innerHTML = `<h3 tabindex="-1">Review your tasks</h3><p>Save these ${tasks.length} tasks as separate records. You can organize them into plans later.</p><ul>${tasks.map(task => `<li>${html(task)}</li>`).join('')}</ul><div class="actions"><button class="save primary" type="button">Save tasks</button><button class="edit" type="button">Edit list</button></div>`;
+            this.body.querySelector('.edit').addEventListener('click', () => this.renderDraft(draft));
+            this.body.querySelector('.save').addEventListener('click', () => this.saveDraft(draft));
+            this.body.querySelector('h3').focus();
+            return;
+        }
         this.body.innerHTML = `<h3 tabindex="-1">Review your ${entity(step.kind).toLowerCase()}</h3><p>Save this draft when it expresses what you mean. You can refine it later.</p>
             ${parent ? `<p>Linked to: <strong>${html(parent.text)}</strong></p>` : ''}
             <dl>${step.fields.filter(field => draft[field.key]).map(field => `<dt>${html(field.label)}</dt><dd>${html(draft[field.key])}</dd>`).join('')}</dl>
@@ -234,6 +307,22 @@ export class TaskGuide extends HTMLElement {
         button.disabled = true;
         this.body.querySelector('.edit').disabled = true;
         try {
+            if (this.step.id === 'capture-tasks') {
+                const saved = [];
+                const remaining = draft.text.split('\n');
+                while (remaining.length) {
+                    try { saved.push(await this.api.tools.call('createTask', { input: { text: remaining[0] } })); }
+                    catch (error) {
+                        this.renderReview({ text: remaining.join('\n') });
+                        this.status(`${saved.length} tasks saved; ${remaining.length} remain. ${error.message}`, true);
+                        return;
+                    }
+                    remaining.shift();
+                }
+                this.sourceIds = saved.map(task => task.id);
+                this.showSaved({ text: `${saved.length} tasks`, id: saved[0].id, taskIds: this.sourceIds });
+                return;
+            }
             const input = { ...draft };
             if (Object.hasOwn(input, 'targetDate') && !input.targetDate) input.targetDate = null;
             const record = this.step.parentKind
@@ -251,8 +340,15 @@ export class TaskGuide extends HTMLElement {
         const step = this.step;
         this.status();
         this.body.innerHTML = `<h3 tabindex="-1">${html(entity(step.kind))} saved</h3><p>${html(record.text)}</p><p class="muted">Keep going while it is useful, or come back when you are ready.</p>
-            <div class="actions">${step.next ? `<button class="next primary" type="button">${html(PROCESS_STEPS.find(item => item.id === step.next).label)}</button>` : ''}<button class="another" type="button">Add another ${entity(step.kind).toLowerCase()}</button><button class="done" type="button">Done for now</button></div>`;
+            <div class="actions">${step.next ? `<button class="next primary" type="button">${html(PROCESS_STEPS.find(item => item.id === step.next).label)}</button>` : ''}${step.id === 'capture-tasks' && this.api?.prompts.connected ? '<button class="organize primary" type="button">Organize tasks into plans with assistant</button>' : ''}<button class="another" type="button">Add another ${entity(step.kind).toLowerCase()}</button><button class="done" type="button">Done for now</button></div>`;
         this.body.querySelector('.next')?.addEventListener('click', () => this.chooseStep(step.next, record.id));
+        this.body.querySelector('.organize')?.addEventListener('click', async () => {
+            this.status('Sending to your assistant…');
+            try {
+                await this.api.prompts.start('infer-plans', { mode: this.mode, userInput: JSON.stringify({ taskIds: record.taskIds }) });
+                this.status('Sent to your assistant. Continue organizing there.');
+            } catch (error) { this.status(error.message, true); }
+        });
         this.body.querySelector('.another').addEventListener('click', () => this.chooseStep(step.id, this.parentId));
         this.body.querySelector('.done').addEventListener('click', () => this.close());
         this.body.querySelector('h3').focus();

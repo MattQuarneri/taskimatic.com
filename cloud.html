@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3efe4">
+  <title>Connect your own services — taskimatic</title>
+  <style>
+    :root { color-scheme: light; --paper:#f3efe4; --ink:#18242b; --muted:#59666a; --line:#d1c9b9; --blue:#315f91; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); font:16px/1.6 system-ui,-apple-system,sans-serif; background:linear-gradient(#18242b09 1px,transparent 1px),var(--paper); background-size:100% 28px; }
+    a { color:#285b8a; text-underline-offset:3px; }
+    .wrap { width:min(100% - 36px, 990px); margin:auto; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:22px 0; border-bottom:1px solid var(--line); }
+    .brand { color:var(--ink); font-weight:850; font-size:1.15rem; letter-spacing:-.05em; text-decoration:none; }
+    .back { font-size:.9rem; font-weight:650; }
+    .hero { padding:clamp(48px,9vw,100px) 0 42px; max-width:760px; }
+    .eyebrow { font-size:.75rem; font-weight:800; letter-spacing:.12em; text-transform:uppercase; color:var(--blue); }
+    h1 { font-size:clamp(2.6rem,7vw,5rem); line-height:1.02; letter-spacing:-.065em; margin:14px 0 20px; }
+    .intro { font-size:clamp(1.05rem,2vw,1.25rem); color:var(--muted); max-width:650px; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:start; padding-bottom:45px; }
+    article { background:#fffdf7; border:1px solid var(--line); border-top:3px solid var(--blue); border-radius:10px; padding:clamp(20px,3vw,30px); box-shadow:3px 3px 0 #18242b12; }
+    article.ai { border-top-color:#9a6835; }
+    .number { font:700 .75rem ui-monospace,monospace; color:var(--muted); }
+    h2 { font-size:1.55rem; line-height:1.15; letter-spacing:-.04em; margin:10px 0; }
+    h3 { font-size:1rem; margin:25px 0 8px; }
+    p { margin:0 0 14px; }
+    ol { padding-left:1.4rem; margin:14px 0; }
+    li { padding-left:3px; margin-bottom:10px; }
+    code { background:#eee9dd; border-radius:4px; padding:2px 5px; overflow-wrap:anywhere; font-size:.88em; }
+    pre { background:#18242b; color:#f7f3e9; padding:14px; border-radius:7px; overflow:auto; font-size:.82rem; }
+    pre code { color:inherit; background:none; padding:0; white-space:pre; }
+    .deploy { display:inline-flex; align-items:center; gap:10px; padding:12px 16px; border:1px solid #18242b; border-radius:8px; background:#f48120; color:#18242b; font-weight:800; text-decoration:none; box-shadow:2px 2px 0 #18242b; }
+    .deploy:hover { background:#ffad61; }
+    .note { border-left:3px solid #bd7a2d; background:#fff4de; padding:12px 14px; font-size:.9rem; margin:18px 0; }
+    .small { color:var(--muted); font-size:.88rem; }
+    footer { border-top:1px solid var(--line); padding:22px 0 40px; color:var(--muted); font-size:.85rem; }
+    @media (max-width:700px) { .grid { grid-template-columns:1fr; } .hero { padding-top:45px; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header><a class="brand" href="./index.html">taskimatic</a><a class="back" href="./index.html">← Back to workspace</a></header>
+    <main>
+      <section class="hero">
+        <div class="eyebrow">Your services, your infrastructure</div>
+        <h1>Connect your own cloud.</h1>
+        <p class="intro">Run an iCloud calendar proxy in your Cloudflare account, or connect Meme to an AI service on your own machine. Choose the setup you need.</p>
+      </section>
+      <div class="grid">
+        <article>
+          <span class="number">01 / ICLOUD</span>
+          <h2>Deploy the Apple proxy</h2>
+          <p>This Worker relays iCloud CalDAV and CardDAV requests for Taskimatic. Cloudflare will ask you to sign in and connect a GitHub or GitLab account to create your own copy.</p>
+          <a class="deploy" href="https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Fmentic-cognitive-systems%2Ftaskimatic.com%2Ftree%2Fmain%2Fproxy" target="_blank" rel="noopener noreferrer">☁ Deploy to Cloudflare <span aria-hidden="true">↗</span></a>
+          <ol>
+            <li>Sign in, select your Cloudflare account, and follow the deployment prompts. The source repository and its <code>proxy</code> directory must be public and include the latest Worker files.</li>
+            <li>Use <code>https://taskimatic.com</code> as <code>ALLOWED_ORIGIN</code>. If you use a different site origin, change it in your copy of <code>wrangler.toml</code> and redeploy.</li>
+            <li>Copy your Worker’s HTTPS base URL. In Taskimatic, choose Apple and enter it in <strong>CORS Proxy URL</strong>, along with your Apple Account and an <a href="https://support.apple.com/en-us/102654" target="_blank" rel="noopener noreferrer">app-specific password</a>.</li>
+            <li>Connect and check that your calendar loads. The Worker URL is just the base URL; don’t append an iCloud address.</li>
+          </ol>
+          <div class="note"><strong>Trust matters.</strong> The Worker and Cloudflare can process your Apple credentials and calendar data. Review the code, logging and account access before use. Restricting CORS limits browser origins; it is not authentication and does not make the Worker private.</div>
+          <h3>Deploy from a terminal</h3>
+          <p class="small">From a checkout containing the latest files, with Node.js installed:</p>
+          <pre><code>cd proxy
+npx wrangler login
+npx wrangler deploy</code></pre>
+          <p class="small">The iCloud integration and Worker should be tested with your account before relying on them. <a href="https://developers.cloudflare.com/workers/platform/deploy-buttons/" target="_blank" rel="noopener noreferrer">About deploy buttons ↗</a></p>
+        </article>
+        <article class="ai">
+          <span class="number">02 / LOCAL AI &amp; MCP</span>
+          <h2>Connect a local service</h2>
+          <p>Meme’s model provider and MCP connections are different interfaces. The Apple Worker only accepts iCloud hosts; it cannot proxy either interface or reach your computer’s <code>localhost</code>.</p>
+          <h3>For a local AI model</h3>
+          <ol>
+            <li>Run your model service, such as Ollama, on your computer and confirm its API works locally.</li>
+            <li>For a remote connection, set up a <a href="https://developers.cloudflare.com/tunnel/get-started/" target="_blank" rel="noopener noreferrer">Cloudflare Tunnel</a> on that computer. Map a hostname to the service’s local address, such as <code>http://localhost:11434</code>.</li>
+            <li>Protect the published hostname with authentication compatible with Meme, and configure the service or a separate gateway to allow the Taskimatic origin and the provider’s required headers and streaming responses.</li>
+            <li>In Meme’s provider settings, select the matching provider and enter the protected HTTPS service URL. Test model listing and a prompt.</li>
+          </ol>
+          <div class="note"><strong>A tunnel can expose your local service to the internet.</strong> CORS is not access control. Configure authentication before exposing it. An Access login page or service token may not be supported by the current Meme client; verify your chosen authentication flow before use.</div>
+          <h3>For MCP tools</h3>
+          <p>Meme’s MCP client expects an authenticated, CORS-enabled Streamable HTTP MCP endpoint. A stdio-only MCP server needs a separate stdio-to-HTTP bridge; a model API is not an MCP endpoint. If the endpoint runs locally, the same tunnel and access considerations apply.</p>
+          <p class="small">A ready-made AI gateway or MCP bridge is not included in this repository. Tunnel, authentication, CORS, and provider compatibility need to be set up and tested separately. <a href="https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/" target="_blank" rel="noopener noreferrer">Cloudflare Access guidance ↗</a></p>
+        </article>
+      </div>
+    </main>
+    <footer>Taskimatic · Your connections remain under your control.</footer>
+  </div>
+</body>
+</html>

@@ -7,9 +7,10 @@ function normalizeBreakMinutes(value) {
         ? Math.min(60, Math.max(0, Math.round(minutes))) : 5;
 }
 
-function buildTodaySchedule(tasks, now = Date.now(), breakMinutes = 5) {
-    const ordered = tasks.filter(task => task.status !== 'done' && !task.tabled)
-        .slice().sort((a, b) => (a.priority || Infinity) - (b.priority || Infinity));
+// Callers that already applied a user-selected sort can preserve that order.
+function buildTodaySchedule(tasks, now = Date.now(), breakMinutes = 5, { preserveOrder = false } = {}) {
+    const ordered = tasks.filter(task => task.status !== 'done' && !task.tabled);
+    if (!preserveOrder) ordered.sort((a, b) => (a.priority || Infinity) - (b.priority || Infinity));
     const coloredTasks = ordered.map((task, index) => ({ ...task, color: TODAY_COLORS[index % TODAY_COLORS.length] }));
     const segments = [];
     let cursor = Number(now);

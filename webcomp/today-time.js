@@ -26,7 +26,7 @@ class TodayTime extends HTMLElement {
             </style>
             <header><strong>Today time</strong><label>Break per hour <input type="number" min="0" max="60" step="1" aria-label="Break minutes after each hour of work"> min</label></header>
             <div class="timeline"></div>
-            <p>Priority 1 first · Unestimated tasks: 30 min · Breaks after 60 min of work</p>`;
+            <p class="schedule-help"></p>`;
         this.shadowRoot.querySelector('input').value = this._breakMinutes;
         this.shadowRoot.querySelector('input').addEventListener('change', event => {
             this.breakMinutes = event.target.value;
@@ -52,7 +52,8 @@ class TodayTime extends HTMLElement {
     get breakMinutes() { return this._breakMinutes; }
 
     refresh(now = Date.now()) {
-        this._schedule = buildTodaySchedule(this._tasks, now, this._breakMinutes);
+        this._schedule = buildTodaySchedule(this._tasks, now, this._breakMinutes, { preserveOrder: this.preserveOrder });
+        this.shadowRoot.querySelector('.schedule-help').textContent = `${this.preserveOrder ? 'Selected task order' : 'Priority 1 first'} · Unestimated tasks: 30 min · Breaks after 60 min of work`;
         const timeline = this.shadowRoot.querySelector('.timeline');
         timeline.replaceChildren();
         if (!this._schedule.tasks.length) {
@@ -102,7 +103,7 @@ class TodayTime extends HTMLElement {
             timeline.append(range, scroll);
         }
         this.dispatchEvent(new CustomEvent('today-time-change', {
-            detail: { tasks: this.tasks }, bubbles: true, composed: true
+            detail: { tasks: this.tasks, schedule: this._schedule }, bubbles: true, composed: true
         }));
     }
 }

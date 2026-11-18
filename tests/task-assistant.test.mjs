@@ -118,3 +118,53 @@ test('entry JSON-LD parses and assistant initializer is installed before its ext
         assert.equal(appended, null, 'portable copies never load external assistant assets');
     } finally { Object.assign(globalThis, previous); }
 });
+
+function eventedMeme(meme, { intro = 'intro', introduced = true } = {}) {
+    const listeners = new Map();
+    const said = [];
+    let minimized = 0;
+    meme.on = (type, fn) => { listeners.set(type, fn); return () => listeners.delete(type); };
+    meme.once = meme.on;
+    meme.showThought = async text => { said.push(text); return true; };
+    meme.respond = async () => { throw Error('The greeting must not enter the conversation'); };
+    meme.minimize = async () => { minimized++; };
+    Object.defineProperty(meme, 'introduced', { get: () => introduced });
+    const emit = async (type, detail) => { await listeners.get(type)?.({ detail }); };
+    return { listeners, said, emit, minimized: () => minimized, intro };
+}
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('after init, Meme thinks the greeting (outside the conversation), then minimizes', async () => {
+    const { api, meme } = fixture();
+    const evented = eventedMeme(meme);
+    const disconnect = await connectTaskAssistant(meme, api, { greetingMs: 5 });
+    assert.equal(evented.said.length, 0, 'nothing is said before init finishes');
+    await evented.emit('init');
+    assert.deepEqual(evented.said, ['Wake me when you want me']);
+    assert.equal(evented.minimized(), 0);
+    await wait(20);
+    assert.equal(evented.minimized(), 1);
+    disconnect();
+    assert.equal(evented.listeners.size, 0);
+});
+
+test('the greeting stays open for a first visit, a tap on the face, or setup, but not a hover', async () => {
+    const first = fixture();
+    const unheard = eventedMeme(first.meme, { introduced: false });
+    await connectTaskAssistant(first.meme, first.api, { greetingMs: 5 });
+    await unheard.emit('init');
+    await wait(20);
+    assert.equal(unheard.said.length, 0, 'the first-visit intro plays instead');
+    assert.equal(unheard.minimized(), 0);
+
+    for (const [type, detail, expected] of [['interaction', { kind: 'hover' }, 1], ['interaction', { kind: 'tap' }, 0], ['needssetup', {}, 0]]) {
+        const { api, meme } = fixture();
+        const evented = eventedMeme(meme);
+        await connectTaskAssistant(meme, api, { greetingMs: 5 });
+        await evented.emit('init');
+        await evented.emit(type, detail);
+        await wait(20);
+        assert.equal(evented.minimized(), expected, `${type} ${detail.kind ?? ''}`);
+    }
+});

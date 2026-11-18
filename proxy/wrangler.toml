@@ -1,0 +1,6 @@
+name = "taskimatic-icloud-proxy"
+main = "proxy.js"
+compatibility_date = "2026-11-16"
+
+[vars]
+ALLOWED_ORIGIN = "https://taskimatic.com"

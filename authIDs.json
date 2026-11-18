@@ -1,0 +1,5 @@
+{
+  "google": { "clientId": "" },
+  "microsoft": { "clientId": "", "tenantId": "" },
+  "apple": { "proxyUrl": "" }
+}

@@ -8,8 +8,8 @@
  * Quick deploy:
  *   1. cd proxy
  *   2. npx wrangler init --yes (or add a wrangler.toml with main = "proxy.js")
- *   3. npx wrangler deploy
- *   Optional: set `ALLOWED_ORIGIN` env var (e.g. "https://taskimatic.com") to restrict CORS.
+ *   3. Review wrangler.toml and its ALLOWED_ORIGIN. (Optional: set `ALLOWED_ORIGIN` env var (e.g. "https://taskimatic.com") to restrict CORS.)
+ *   4. npx wrangler deploy
  */
 
 const ALLOWED_HOST_RE = /^(caldav|contacts)\.icloud\.com$|^p\d+-(caldav|contacts)\.icloud\.com$/;

@@ -44,7 +44,7 @@ export class FileRepo {
             const directory = await (await this.directory()).getDirectoryHandle(id);
             return (await directory.getFileHandle('content')).getFile();
         } catch (error) {
-            if (error.name === 'NotFoundError') throw new Error('This file is missing from FileRepo. Import its FileRepo ZIP backup to restore it.');
+            if (error.name === 'NotFoundError') throw new Error('This file is missing from FileRepo. Use Import data with its associated-files ZIP backup to restore it.');
             throw error;
         }
     }

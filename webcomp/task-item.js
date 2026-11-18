@@ -1,3 +1,5 @@
+import './task-sync-controls.js';
+import { isSyncing } from '../js/task-sync.js';
 import { createFilePill, installFileAssociationEditor } from '../js/file-associations.js';
 import { COMMON_PROPERTIES, TIMER_ACTORS, cloneValue, canonicalType, setText, extractTaskLinks, currentDay, durationForTask, durationTodayForTask, formatAge, formatDuration, colorFor } from '../js/task-model.js';
 class TaskItem extends HTMLElement {
@@ -12,7 +14,7 @@ class TaskItem extends HTMLElement {
         this._lastEditorTab = 'notes';
         this._compactTab = 'task';
         this._lastCompactTab = 'task';
-        this._compactMedia = window.matchMedia('(max-width: 888px)');
+        this._compactMedia = window.matchMedia('(max-width: 900px)');
         this._onCompactChange = () => this.updateCompactLayout();
         this._agents = [];
         this._confirmTimer = null;
@@ -31,6 +33,13 @@ class TaskItem extends HTMLElement {
         this._compactMedia.addEventListener('change', this._onCompactChange);
         this.updateCompactLayout();
         document.addEventListener('pointerdown', this._onOutsidePointer);
+        this._onSync = () => this.updateSyncIcon();
+        document.addEventListener('taskimatic:sync', this._onSync);
+    }
+
+    updateSyncIcon() {
+        const icon = this.shadowRoot.querySelector('.sync-icon');
+        if (icon) icon.hidden = !this._task || !isSyncing(this._task);
     }
 
     installExpansionHandlers() {
@@ -50,6 +59,7 @@ class TaskItem extends HTMLElement {
     setExpanded(expanded) {
         clearTimeout(this._shrinkTimer);
         expanded = Boolean(expanded || this._task?.activeTimers?.human || this._task?.activeTimers?.agent);
+        const changed = this._expanded !== expanded;
         this._expanded = expanded;
         this.shadowRoot.querySelector('.card')?.classList.toggle('shrunk', !expanded);
         const text = this.shadowRoot.querySelector('.text');
@@ -57,6 +67,7 @@ class TaskItem extends HTMLElement {
             text.readOnly = !expanded;
             this.resizeText(text);
         }
+        if (changed) this.emit('task-expansion-change', { expanded });
     }
 
     scheduleShrink() {
@@ -66,8 +77,16 @@ class TaskItem extends HTMLElement {
         }, 180);
     }
 
+    // Calendar hosts can force the narrow editor even on a wide screen.
+    set calendarMode(value) {
+        this._calendarMode = Boolean(value);
+        this.toggleAttribute('calendar-mode', this._calendarMode);
+        this.updateCompactLayout();
+    }
+    get calendarMode() { return Boolean(this._calendarMode); }
+
     set compactTab(value) {
-        this._compactTab = value === null ? null : ['task', 'notes', 'prompts', 'associations', 'time'].includes(value) ? value : 'task';
+        this._compactTab = value === null ? null : ['task', 'notes', 'prompts', 'associations', 'time', 'sync'].includes(value) ? value : 'task';
         if (this._compactTab) this._lastCompactTab = this._compactTab;
         this.updateCompactTabs();
     }
@@ -94,7 +113,7 @@ class TaskItem extends HTMLElement {
     updateCompactLayout() {
         const shell = this.shadowRoot.querySelector('.compact-shell');
         if (!shell) return;
-        const compact = this._compactMedia.matches;
+        const compact = this._calendarMode || this._compactMedia.matches;
         if (compact === this._compactLayoutActive) return;
         this._compactLayoutActive = compact;
         this.shadowRoot.querySelector('.card').classList.toggle('compact', compact);
@@ -124,6 +143,7 @@ class TaskItem extends HTMLElement {
             move('.group-editor', '[data-compact-panel="associations"]');
             move('.time-totals', '[data-compact-panel="time"]');
             move('session-times', '[data-compact-panel="time"]');
+            move('task-sync-controls', '[data-compact-panel="sync"]');
         } else {
             for (const { node, marker } of this._compactMoves || []) marker.replaceWith(node);
         }
@@ -133,7 +153,7 @@ class TaskItem extends HTMLElement {
     set agentCatalog(value) { this._agents = value || []; }
 
     set editorTab(value) {
-        this._editorTab = ['notes', 'prompts', 'associations', 'time'].includes(value) ? value : null;
+        this._editorTab = ['notes', 'prompts', 'associations', 'time', 'sync'].includes(value) ? value : null;
         if (this._editorTab) this._lastEditorTab = this._editorTab;
         this.updateEditorTabs();
     }
@@ -186,6 +206,7 @@ class TaskItem extends HTMLElement {
     disconnectedCallback() {
         this._compactMedia.removeEventListener('change', this._onCompactChange);
         document.removeEventListener('pointerdown', this._onOutsidePointer);
+        document.removeEventListener('taskimatic:sync', this._onSync);
         clearTimeout(this._shrinkTimer);
         clearTimeout(this._saveTimer);
         clearTimeout(this._notesSaveTimer);
@@ -213,6 +234,9 @@ class TaskItem extends HTMLElement {
         this.shadowRoot.innerHTML = `
             <style>
                 :host { --local-accent: var(--accent, #e65135); }
+                :host([calendar-mode]) { display: block; width: 100%; min-width: 0; }
+                :host([calendar-mode]) .card { box-shadow: none; border-radius: 4px; }
+                :host([calendar-mode]) .card:hover { transform: none; }
                 * { box-sizing: border-box; }
                 button, input, textarea { font: inherit; color: inherit; }
                 button { cursor: pointer; }
@@ -439,9 +463,9 @@ class TaskItem extends HTMLElement {
                     <div class="compact-text"></div>
                     <div class="compact-action"></div>
                     <div class="compact-tabs" role="tablist" aria-label="${escapeHTML(t('ui.text.taskTextFields'))}">
-                        ${['task', 'notes', 'prompts', 'associations', 'time'].map(tab => `<button type="button" role="tab" id="compact-${tab}-tab" data-compact-tab="${tab}" aria-controls="compact-${tab}-panel">${escapeHTML(tab === 'task' ? uiLabel('Task') : t(`ui.text.${tab}`))}</button>`).join('')}
+                        ${['task', 'notes', 'prompts', 'associations', 'time', 'sync'].map(tab => `<button type="button" role="tab" id="compact-${tab}-tab" data-compact-tab="${tab}" aria-controls="compact-${tab}-panel">${escapeHTML(tab === 'task' ? uiLabel('Task') : (tab === 'sync' ? 'Sync' : t(`ui.text.${tab}`)))}</button>`).join('')}
                     </div>
-                    ${['task', 'notes', 'prompts', 'associations', 'time'].map(tab => `<div id="compact-${tab}-panel" role="tabpanel" tabindex="0" data-compact-panel="${tab}" aria-labelledby="compact-${tab}-tab"></div>`).join('')}
+                    ${['task', 'notes', 'prompts', 'associations', 'time', 'sync'].map(tab => `<div id="compact-${tab}-panel" role="tabpanel" tabindex="0" data-compact-panel="${tab}" aria-labelledby="compact-${tab}-tab"></div>`).join('')}
                 </div>
                 <div class="main-row">
                     <div>
@@ -457,7 +481,7 @@ class TaskItem extends HTMLElement {
                                 <span class="estimate-options">${[10, 30, 60, 90].map(minutes => `<label class="estimate-option"><input type="radio" name="estimatedMinutes" value="${minutes}" aria-label="${escapeHTML(t('ui.text.lessThanValue1Minutes', { value1: minutes }))}" ${this._task.estimatedMinutes === minutes ? 'checked' : ''}><span>${escapeHTML(t('ui.text.value3', { value3: minutes }))}</span></label>`).join('')}</span>
                             </div>
                             <div class="editor-tabs" role="tablist" aria-label="${escapeHTML(t('ui.text.taskTextFields'))}">
-                                ${['notes', 'prompts', 'associations', 'time'].map(tab => `<button id="task-${tab}-tab" type="button" role="tab" data-editor-tab="${tab}" aria-controls="task-${tab}-panel">${escapeHTML(t(`ui.text.${tab}`))}</button>`).join('')}
+                                ${['notes', 'prompts', 'associations', 'time', 'sync'].map(tab => `<button id="task-${tab}-tab" type="button" role="tab" data-editor-tab="${tab}" aria-controls="task-${tab}-panel">${escapeHTML((tab === 'sync' ? 'Sync' : t(`ui.text.${tab}`)))}</button>`).join('')}
                             </div>
                         </div>
                     </div>
@@ -496,14 +520,18 @@ class TaskItem extends HTMLElement {
                     <div class="time-totals"><span class="time-total human-total"></span><span class="time-total agent-total"></span></div>
                     <session-times></session-times>
                 </div>
+                <div id="task-sync-panel" role="tabpanel" data-editor-panel="sync" aria-labelledby="task-sync-tab" hidden><task-sync-controls></task-sync-controls></div>
                 <div class="footer">
                     ${this.hasAttribute('table-detail') ? `<button class="table-back" type="button" aria-label="${escapeHTML(t('ui.text.backToTaskTable'))}">${escapeHTML(t('ui.text.table'))}</button>` : ''}
                     <span class="age" title="${escapeHTML(t('ui.text.createdValue24', { value24: new Date(this._task.createdAt).toLocaleString() }))}"></span>
                     <div class="actions"><label class="tabled-control"><input class="tabled" type="checkbox" ${tabled ? 'checked' : ''}> ${escapeHTML(t('ui.text.tabled'))}</label>${deleteControl}</div>
                 </div>
+                <span class="sync-icon" title="Sync enabled" aria-label="Sync enabled" style="position:absolute;right:5px;bottom:2px;opacity:.4;font-size:11px" hidden>🔄</span>
             </article>
         `;
 
+        this.shadowRoot.querySelector('task-sync-controls').task = this._task;
+        this.updateSyncIcon();
         this.installExpansionHandlers();
 
         const textArea = this.shadowRoot.querySelector('.text');

@@ -7,6 +7,8 @@ import { WORKSPACE_COLLECTIONS, normalizeAssociations, normalizePlanningRecord, 
 import { installSearcherElement } from './searcher-element.js';
 import { downloadPortableApp } from '../js/portable-app.js';
 import { fileRepo } from '../js/file-repo.js';
+import { fileAssociationName } from '../js/file-associations.js';
+import { createZip, readZip } from '../js/file-zip.js';
 import { createTaskToolRegistry } from '../js/task-tools.js';
 
 class TaskWorkspace extends HTMLElement {
@@ -98,6 +100,7 @@ class TaskWorkspace extends HTMLElement {
             this.positionTodayTab(this.todayTabTop);
             this.positionBrandHelp();
             this.positionLockInPill();
+            this.sizeWorkspace();
         };
         this.handlePillScroll = () => { if (!this.lockInPillPos) this.positionLockInPill(); };
         this.handleCaptureScroll = () => this.collapseCaptureCards();
@@ -129,13 +132,13 @@ class TaskWorkspace extends HTMLElement {
         this.dataset.mounted = 'true';
         this.renderShell();
         this.initFontScale();
-        const plansNav = this.querySelector('#plans-nav');
-        this.plansNavResizeObserver = new ResizeObserver(() => {
-            this.style.setProperty('--plans-nav-height', `${plansNav.getBoundingClientRect().height}px`);
-        });
-        this.plansNavResizeObserver.observe(plansNav);
         this.bindEvents();
         window.addEventListener('resize', this.handleResize);
+        window.visualViewport?.addEventListener('resize', this.handleResize);
+        this.workspaceResizeObserver = new ResizeObserver(() => this.sizeWorkspace());
+        this.workspaceResizeObserver.observe(this.querySelector('.topbar'));
+        this.workspaceResizeObserver.observe(this.querySelector('.workspace-tabs'));
+        this.workspaceResizeObserver.observe(this.querySelector('.nav-list'));
         window.addEventListener('scroll', this.handlePillScroll, { passive: true });
         this.pillResizeObserver = new ResizeObserver(() => this.positionLockInPill());
         this.pillResizeObserver.observe(this.querySelector('.topbar'));
@@ -157,8 +160,9 @@ class TaskWorkspace extends HTMLElement {
     disconnectedCallback() {
         this._unsubscribePlanning?.();
         this._unsubscribePlanning = null;
-        this.plansNavResizeObserver?.disconnect();
         this.pillResizeObserver?.disconnect();
+        this.workspaceResizeObserver?.disconnect();
+        window.visualViewport?.removeEventListener('resize', this.handleResize);
         window.removeEventListener('scroll', this.handlePillScroll);
         window.removeEventListener('scroll', this.handleCaptureScroll, true);
         clearTimeout(this.timerTick);
@@ -285,6 +289,22 @@ class TaskWorkspace extends HTMLElement {
                         <button slot="action" data-backup-action class="export-action" type="button">${escapeHTML(t('ui.text.exportData'))}</button>
                     </backup-tracker>
                     <input class="import-input" type="file" accept="application/json,.json" hidden>
+                    <dialog class="data-transfer-dialog" aria-labelledby="data-transfer-title">
+                        <h2 id="data-transfer-title"></h2>
+                        <label><input class="include-associated-files" type="checkbox" aria-describedby="data-transfer-hint"> ${escapeHTML(t('ui.text.includeAssociatedFiles'))}</label>
+                        <p id="data-transfer-hint" class="data-transfer-hint" aria-live="polite">${escapeHTML(t('ui.text.jsonDataFileHint'))}</p>
+                        <div class="data-transfer-actions">
+                            <button class="data-transfer-cancel" type="button">${escapeHTML(t('ui.text.cancel'))}</button>
+                            <button class="data-transfer-ok" type="button">${escapeHTML(t('ui.text.ok'))}</button>
+                        </div>
+                    </dialog>
+                    <dialog class="data-transfer-dialog clear-data-dialog" aria-labelledby="clear-data-message">
+                        <p id="clear-data-message">${escapeHTML(t('ui.text.clearAllDataConfirm'))}</p>
+                        <div class="data-transfer-actions">
+                            <button class="clear-data-no" type="button">${escapeHTML(t('ui.text.no'))}</button>
+                            <button class="clear-data-yes" type="button">${escapeHTML(t('ui.text.yes'))}</button>
+                        </div>
+                    </dialog>
                     <div class="app-action-pair">
                         <button class="pip-action" type="button" aria-pressed="false" title="${escapeHTML(t('ui.text.openAnAlwaysOnTopTaskWindow'))}">${escapeHTML(t('ui.text.miniMe'))}</button>
                         <button class="download-action primary" type="button">${escapeHTML(t('ui.text.downloadApp'))}</button>
@@ -297,19 +317,14 @@ class TaskWorkspace extends HTMLElement {
                             </svg>
                         </button>
                         <div class="settings-dropdown" hidden>
-                            <div class="settings-row">
-                                <span class="settings-label">FileRepo</span>
-                                <button class="file-repo-export" type="button">Export files as ZIP</button>
-                                <button class="file-repo-import" type="button">Import files from ZIP</button>
-                                <input class="file-repo-input" type="file" accept=".zip,application/zip" aria-label="Import FileRepo ZIP" hidden>
-                                <small>Back up workspace data separately to preserve task associations.</small>
-                            </div>
+                            <details class="settings-row"><summary>Sync All</summary><task-sync-controls></task-sync-controls></details>
                             <div class="settings-row">
                                 <label class="settings-label" for="settings-language-picker">${escapeHTML(t('ui.text.language'))}</label>
                                 <select id="settings-language-picker" class="language-picker" aria-label="${escapeHTML(t('ui.text.language'))}">
                                     ${window.i18n.getAvailableLanguages().map(lang => `<option value="${escapeHTML(lang)}" ${lang === window.i18n.currentLang ? 'selected' : ''}>${escapeHTML(window.i18n.languages[lang].Lang)}</option>`).join('')}
                                 </select>
                             </div>
+                            <div class="settings-row"><button class="clear-data-action" type="button">${escapeHTML(t('ui.text.clearAllData'))}</button></div>
                             <div class="settings-row">
                                 <span class="settings-label">${escapeHTML(t('ui.text.fontSize'))}</span>
                                 <div class="font-size-controls">
@@ -333,22 +348,22 @@ class TaskWorkspace extends HTMLElement {
                             <button class="nav-button" type="button" data-status="all"><span>${escapeHTML(t('ui.text.allTasks'))}</span><span class="nav-count" data-count="all">0</span></button>
                             <button class="nav-button" type="button" data-status="done"><span>${escapeHTML(t('ui.text.completed'))}</span><span class="nav-count" data-count="done">0</span></button>
                         </nav>
-                        <details class="association-group plans-nav" id="plans-nav" open>
-                            <summary class="association-summary" aria-label="${escapeHTML(t('ui.text.togglePlansList'))}">
-                                <div class="association-summary-left">
-                                    <span class="association-caret" aria-hidden="true">▶</span>
-                                    <span class="association-type-label">${escapeHTML(t('ui.text.plans'))}</span>
-                                </div>
-                                <span class="nav-count" data-plans-count>0</span>
-                            </summary>
-                            <div class="association-tree-children plans-list" role="group" aria-label="${escapeHTML(t('ui.text.plans'))}"></div>
-                        </details>
                         <hr class="rail-rule">
                         <div class="association-drawer" id="associations-drawer">
                             <div class="drawer-header">
                                 <div class="eyebrow">${escapeHTML(t('ui.text.associations'))}</div>
                                 <button type="button" class="drawer-close" id="associations-close" aria-label="${escapeHTML(t('ui.text.closeAssociations'))}">✕</button>
                             </div>
+                            <details class="association-group" id="plans-nav" open>
+                                <summary class="association-summary" aria-label="${escapeHTML(t('ui.text.togglePlansList'))}">
+                                    <div class="association-summary-left">
+                                        <span class="association-caret" aria-hidden="true">▶</span>
+                                        <span class="association-type-label">${escapeHTML(t('ui.text.plans'))}</span>
+                                    </div>
+                                    <span class="nav-count" data-plans-count>0</span>
+                                </summary>
+                                <div class="association-tree-children plans-list" role="group" aria-label="${escapeHTML(t('ui.text.plans'))}"></div>
+                            </details>
                             <div class="association-nav" role="tree" aria-label="${escapeHTML(t('ui.text.taskAssociationsTree'))}"></div>
                         </div>
                     </div>
@@ -358,23 +373,11 @@ class TaskWorkspace extends HTMLElement {
                         ${['times', 'tasks', 'plans', 'goals', 'wants'].map(kind => `<button class="workspace-tab" id="${kind}-tab" type="button" role="tab" aria-controls="${kind}-view" aria-selected="${kind === 'tasks'}" tabindex="${kind === 'tasks' ? '0' : '-1'}" data-view="${kind}">${escapeHTML(kind === 'times' ? 'Times' : uiLabel(kind, true))}<span class="nav-count" data-workspace-count="${kind}">0</span></button>`).join('')}
                     </nav>
                     <section id="times-view" role="tabpanel" aria-labelledby="times-tab" hidden>
-                        <div class="times-columns">
-                            <div class="times-column times-today-column">
-                                <div class="list-heading">
-                                    <h2>Today's Tasks</h2>
-                                    <span class="today-count list-count">${escapeHTML(t('ui.text.0Tasks'))}</span>
-                                </div>
-                                <task-sort-controls class="today-sort" aria-label="${escapeHTML(t('ui.text.sortTodayTasks'))}"></task-sort-controls>
-                                <section class="today-task-list" aria-label="${escapeHTML(t('ui.text.todayTasks'))}" aria-live="polite"></section>
-                            </div>
-                            <div class="times-column times-calendars-column">
-                                <div class="list-heading">
-                                    <h2>Connected Calendars</h2>
-                                </div>
-                                <task-time-connector id="times-connector" render-target="#times-calendar-render-target"></task-time-connector>
-                                <div id="times-calendar-render-target" class="times-calendar-render-target"></div>
-                            </div>
+                        <div id="times-columns">
+                            <task-sort-controls class="today-sort" aria-label="${escapeHTML(t('ui.text.sortTodayTasks'))}"></task-sort-controls>
+                            <task-time-connector id="times-connector" render-target="#times-calendar-render-target"></task-time-connector>
                         </div>
+                        <div id="times-calendar-render-target" class="times-calendar-render-target"></div>
                     </section>
                     <section id="tasks-view" role="tabpanel" aria-labelledby="tasks-tab">
                     <button class="capture-open" type="button" data-capture-open="tasks" aria-controls="tasks-capture" hidden>${escapeHTML(t('ui.text.newValue', { value7: uiLabel('task', true) }))}</button>
@@ -442,6 +445,11 @@ class TaskWorkspace extends HTMLElement {
                 <today-time></today-time>
                 <lock-in-controls></lock-in-controls>
                 <p class="today-lock" id="today-lock" role="status" hidden>${escapeHTML(t('ui.text.lockIn2'))}</p>
+                <form class="today-capture">
+                    <input class="capture-input" maxlength="1000" autocomplete="off" placeholder="${escapeHTML(t('ui.text.addATaskAndPressEnter'))}" aria-label="${escapeHTML(t('ui.text.newTaskText'))}" required>
+                    <button class="add-button" type="submit">${escapeHTML(t('ui.text.addTask'))}</button>
+                </form>
+                <p class="today-capture-status" role="status"></p>
                 <task-sort-controls class="today-sort" aria-label="${escapeHTML(t('ui.text.sortTodayTasks'))}"></task-sort-controls>
                 <section class="today-task-list" aria-label="${escapeHTML(t('ui.text.todayTasks'))}" aria-live="polite"></section>
             </aside>
@@ -491,6 +499,10 @@ class TaskWorkspace extends HTMLElement {
             </div>
             <div class="toast-region" role="status" aria-live="polite"></div>
             <task-hierarchy-editor></task-hierarchy-editor>
+            <dialog class="calendar-task-dialog" id="calendar-task-dialog" aria-label="Edit task">
+                <div class="calendar-task-dialog-header"><strong>Edit task</strong><button type="button" data-close-calendar-task aria-label="Close task editor">✕</button></div>
+                <div class="calendar-task-editor"></div>
+            </dialog>
             <dialog class="agent-manager" id="agent-manager" aria-labelledby="agent-manager-title">
                 <h2 id="agent-manager-title">${escapeHTML(t('ui.text.namedAgents'))}</h2>
                 <p>${escapeHTML(t('ui.text.agentNamesAreSharedAcrossAllTasksAnAgentCanBeDeletedWhenNoTasksAreAssignedToIt'))}</p>
@@ -507,6 +519,36 @@ class TaskWorkspace extends HTMLElement {
                 </div>
             </dialog>
         `;
+    }
+
+    openCalendarTask(id) {
+        const task = this.tasks.find(task => task.id === id);
+        if (!task) return;
+        const dialog = this.querySelector('#calendar-task-dialog');
+        const item = this.createTaskItem(task);
+        item.calendarMode = true;
+        item.setExpanded(true);
+        item.compactTab = 'task';
+        dialog.querySelector('.calendar-task-editor').replaceChildren(item);
+        this.calendarTaskId = id;
+        if (!dialog.open) dialog.showModal();
+        item.shadowRoot.querySelector('.text')?.focus({ preventScroll: true });
+    }
+
+    syncCalendarTaskDialog() {
+        const dialog = this.querySelector('#calendar-task-dialog');
+        if (!dialog?.open) return;
+        const task = this.tasks.find(task => task.id === this.calendarTaskId);
+        if (!task) { dialog.close(); return; }
+        const item = dialog.querySelector('task-item');
+        if (item) {
+            item.agentCatalog = this.agents;
+            item.planCatalog = this.plans;
+            item.associationCatalog = this.associationCatalogFor(task.id);
+            item.priorityLimit = this.priorityLimitFor(task.id);
+            item.task = task;
+            item.setExpanded(true);
+        }
     }
 
     bindAgentEvents() {
@@ -637,6 +679,17 @@ class TaskWorkspace extends HTMLElement {
         return { id, deleted: true };
     }
 
+    sizeWorkspace() {
+        // Fixed bottom controls sit outside the layout; reserve their actual height.
+        let inset = 0;
+        for (const rail of [this.querySelector('.nav-list'), document.querySelector('.workspace-tab-list')]) {
+            if (!rail || getComputedStyle(rail).position !== 'fixed') continue;
+            const bounds = rail.getBoundingClientRect();
+            if (bounds.height) inset = Math.max(inset, window.innerHeight - bounds.top);
+        }
+        this.style.setProperty('--workspace-bottom-inset', `${Math.max(0, inset)}px`);
+    }
+
     setMainView(kind, focus = false) {
         const views = ['times', 'tasks', 'plans', 'goals', 'wants'];
         if (!views.includes(kind)) return;
@@ -651,6 +704,10 @@ class TaskWorkspace extends HTMLElement {
         }
         this.renderAssociations();
         this.renderPlanning();
+        if (kind === 'times') {
+            this.sizeWorkspace();
+            requestAnimationFrame(() => this.querySelector('#times-connector')?.scrollToNow());
+        }
     }
 
     collapseCaptureCards() {
@@ -774,7 +831,7 @@ class TaskWorkspace extends HTMLElement {
             const records = this.listPlanning(kind, { search: this.planningSearch[kind], association: this.associationFilter });
             const filter = this.querySelector(`.planning-filter[data-kind="${kind}"]`);
             filter.hidden = !this.associationFilter;
-            if (this.associationFilter) filter.querySelector('span').textContent = `${this.associationFilter.type}: ${this.associationFilter.value}`;
+            if (this.associationFilter) filter.querySelector('span').textContent = `${this.associationFilter.type}: ${this.associationFilter.type === 'file' ? fileAssociationName(this.associationFilter) : this.associationFilter.value}`;
             const existing = new Map([...list.children].filter(item => item.dataset.recordId).map(item => [item.dataset.recordId, item]));
             const items = records.map(record => {
                 const current = existing.get(record.id);
@@ -1353,7 +1410,7 @@ class TaskWorkspace extends HTMLElement {
         });
         this.addEventListener('task-table-open', event => {
             this.tableTaskId = event.detail.id;
-            this.tableScrollY = window.scrollY;
+            this.tableScrollY = this.querySelector('#tasks-view').scrollTop;
             this.renderTasks();
             this.querySelector('task-item[table-detail]')?.shadowRoot.querySelector('.text')?.focus({ preventScroll: true });
         });
@@ -1362,7 +1419,7 @@ class TaskWorkspace extends HTMLElement {
             this.tableTaskId = null;
             this.renderTasks();
             this.taskTable.focusTask(id);
-            window.scrollTo({ top: this.tableScrollY ?? window.scrollY, behavior: 'instant' });
+            this.querySelector('#tasks-view').scrollTo({ top: this.tableScrollY ?? 0, behavior: 'instant' });
         });
         this.addEventListener('task-table-filter', event => {
             this.tableTaskId = null;
@@ -1405,6 +1462,18 @@ class TaskWorkspace extends HTMLElement {
             this.sortDir = event.detail.sortDir;
             this.renderTasks();
         });
+        this.addEventListener('calendar:task-open', event => this.openCalendarTask(event.detail.taskId));
+        const taskDialog = this.querySelector('#calendar-task-dialog');
+        taskDialog.querySelector('[data-close-calendar-task]').addEventListener('click', () => taskDialog.close());
+        taskDialog.addEventListener('click', event => {
+            if (event.target !== taskDialog) return;
+            const bounds = taskDialog.getBoundingClientRect();
+            if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) taskDialog.close();
+        });
+        taskDialog.addEventListener('close', () => {
+            this.calendarTaskId = null;
+            taskDialog.querySelector('.calendar-task-editor').replaceChildren();
+        });
         this.querySelectorAll('.today-sort').forEach(controls => {
             controls.addEventListener('task-sort-change', (event) => {
                 const { sortKey, sortDir } = event.detail;
@@ -1416,6 +1485,7 @@ class TaskWorkspace extends HTMLElement {
         });
         this.querySelector('today-time').addEventListener('today-time-change', event => {
             this.todayTaskColors = new Map(event.detail.tasks.map(task => [task.id, task.color]));
+            this.querySelector('#times-connector').taskSchedule = event.detail.schedule;
             this.querySelectorAll('task-item').forEach(item => {
                 item.backgroundColor = this.todayTaskColors.get(item.dataset.taskId) || '';
             });
@@ -1430,33 +1500,46 @@ class TaskWorkspace extends HTMLElement {
         this.bindProtectModal(this.querySelector('#protect-modal'));
         this.querySelector('.active-filter button').addEventListener('click', () => { this.planFilter = null; this.setAssociationFilter(null); });
         this.querySelector('.pip-action').addEventListener('click', () => this.openPipWindow());
-        this.querySelector('backup-tracker').addEventListener('backup-request', async () => {
-            await this.ready;
-            this.downloadData();
-        });
+        this.querySelector('backup-tracker').addEventListener('backup-request', () => this.requestDataTransfer('export'));
         this.querySelector('.download-action').addEventListener('click', () => this.downloadApp());
-        this.querySelector('.import-action').addEventListener('click', () => this.querySelector('.import-input').click());
-        this.querySelector('.file-repo-export').addEventListener('click', async () => {
-            try {
-                downloadBlob(await fileRepo.exportZip(), `taskimatic-files-${new Date().toISOString().slice(0, 10)}.zip`);
-                this.toast('FileRepo ZIP exported.');
-            } catch (error) { this.toast(`FileRepo export failed: ${error.message}`); }
+        this.querySelector('.import-action').addEventListener('click', () => this.requestDataTransfer('import'));
+        const transferDialog = this.querySelector('.data-transfer-dialog');
+        const includeFiles = transferDialog.querySelector('.include-associated-files');
+        includeFiles.addEventListener('change', () => {
+            transferDialog.querySelector('.data-transfer-hint').textContent = includeFiles.checked
+                ? t('ui.text.zipDataFileHint')
+                : t('ui.text.jsonDataFileHint');
         });
-        this.querySelector('.file-repo-import').addEventListener('click', () => this.querySelector('.file-repo-input').click());
-        this.querySelector('.file-repo-input').addEventListener('change', async event => {
-            const file = event.target.files?.[0];
-            if (!file) return;
+        transferDialog.querySelector('.data-transfer-cancel').addEventListener('click', () => transferDialog.close());
+        transferDialog.querySelector('.data-transfer-ok').addEventListener('click', () => {
+            transferDialog.close();
+            this.performDataTransfer(this.dataTransferAction, includeFiles.checked);
+        });
+        const clearDialog = this.querySelector('.clear-data-dialog');
+        this.querySelector('.clear-data-action').addEventListener('click', () => clearDialog.showModal());
+        clearDialog.querySelector('.clear-data-no').addEventListener('click', () => clearDialog.close());
+        clearDialog.querySelector('.clear-data-yes').addEventListener('click', async event => {
+            event.currentTarget.disabled = true;
             try {
-                const result = await fileRepo.importZip(file);
-                this.toast(`Imported ${result.imported} files into FileRepo.`);
-            } catch (error) { this.toast(`FileRepo import failed: ${error.message}`); }
-            finally { event.target.value = ''; }
+                await this.enqueueMutation(async () => {
+                    await this.repository.replaceWorkspace(Object.fromEntries(WORKSPACE_COLLECTIONS.map(kind => [kind, []])));
+                    if (navigator.storage?.getDirectory) {
+                        const root = await navigator.storage.getDirectory();
+                        try { const app = await root.getDirectoryHandle('taskimatic'); await app.removeEntry('FileRepo', { recursive: true }); }
+                        catch (error) { if (error.name !== 'NotFoundError') throw error; }
+                    }
+                    for (const key of Object.keys(localStorage)) if (/^taskimatic[:-]/i.test(key)) localStorage.removeItem(key);
+                    localStorage.setItem('taskimatic:skip-seed', 'true');
+                    window.i18n?.setCookie?.('taskimatic_lang', '', -1);
+                });
+                location.reload();
+            } catch (error) { this.toast(t('ui.text.dataTransferFailed', {action: 'clear', error: error.message})); event.currentTarget.disabled = false; clearDialog.close(); }
         });
         this.querySelector('.import-input').addEventListener('change', async (event) => {
             const [file] = event.target.files;
             if (!file) return;
             try {
-                await this.importData(await file.text(), { strategy: 'merge' });
+                await this.importDataFile(file);
                 this.toast(t('ui.text.importedTasksFromValue0', { value0: file.name }));
             } catch (error) {
                 this.toast(t('ui.text.importFailedValue0', { value0: error.message }));
@@ -1479,6 +1562,24 @@ class TaskWorkspace extends HTMLElement {
                 return;
             }
             this.toggleDrawer('today');
+        });
+        this.querySelector('.today-capture').addEventListener('submit', async event => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const input = form.querySelector('input');
+            const status = this.querySelector('.today-capture-status');
+            const task = parseQuickTask(input.value);
+            if (!task.text) { input.focus(); return; }
+            const button = form.querySelector('button');
+            button.disabled = true;
+            try {
+                await this.createTask({ ...task, today: true });
+                input.value = '';
+                status.textContent = t('ui.text.taskAdded');
+                input.focus();
+            } catch (error) {
+                status.textContent = error.message;
+            } finally { button.disabled = false; }
         });
         this.querySelector('#today-close').addEventListener('click', () => this.closeDrawers());
         this.querySelector('#associations-tab')?.addEventListener('click', () => this.toggleDrawer('associations'));
@@ -1678,6 +1779,7 @@ class TaskWorkspace extends HTMLElement {
     }
 
     renderAll() {
+        this.syncCalendarTaskDialog();
         this.renderCounts();
         this.renderAssociations();
         this.renderPlansNav();
@@ -1965,8 +2067,9 @@ class TaskWorkspace extends HTMLElement {
                     chip.type = 'button';
                     chip.className = 'chip';
                     chip.style.setProperty('--chip-color', colorFor(association.type));
-                    chip.textContent = `${association.type}: ${association.value}`;
-                    const hint = t('ui.text.showValue0Value1InTheMainWindow', { value0: association.type, value1: association.value });
+                    const displayValue = association.type === 'file' ? fileAssociationName(association) : association.value;
+                    chip.textContent = `${association.type}: ${displayValue}`;
+                    const hint = t('ui.text.showValue0Value1InTheMainWindow', { value0: association.type, value1: displayValue });
                     chip.title = hint;
                     chip.setAttribute('aria-label', hint);
                     chip.addEventListener('click', () => this.revealAssociation(association));
@@ -2039,7 +2142,7 @@ class TaskWorkspace extends HTMLElement {
         filterBar.hidden = !this.associationFilter && !filterPlan;
         const filterBits = [];
         if (filterPlan) filterBits.push(t('ui.text.planFilter', { plan: filterPlan.text }));
-        if (this.associationFilter) filterBits.push(`${this.associationFilter.type}: ${this.associationFilter.value}`);
+        if (this.associationFilter) filterBits.push(`${this.associationFilter.type}: ${this.associationFilter.type === 'file' ? fileAssociationName(this.associationFilter) : this.associationFilter.value}`);
         filterBar.querySelector('span').textContent = filterBits.join(' · ');
         list.replaceChildren();
         if (!tasks.some(task => task.id === this.tableTaskId)) this.tableTaskId = null;
@@ -2098,10 +2201,17 @@ class TaskWorkspace extends HTMLElement {
         return element;
     }
 
-    renderTodayTasks() {
+    renderTodaySchedule() {
         const controls = this.querySelector('.today-sort');
         const tasks = this.sortedTasks(this.tasks.filter(task => task.today), controls.sortKey, controls.sortDir);
-        this.querySelector('today-time').tasks = tasks;
+        const timeline = this.querySelector('today-time');
+        timeline.preserveOrder = true;
+        timeline.tasks = tasks;
+        return tasks;
+    }
+
+    renderTodayTasks() {
+        const tasks = this.renderTodaySchedule();
         this.querySelectorAll('.today-count').forEach(el => {
             el.textContent = `${tasks.length} ${uiLabel(tasks.length === 1 ? 'task' : 'tasks')}`;
         });
@@ -2176,7 +2286,7 @@ class TaskWorkspace extends HTMLElement {
             const pill = document.createElement('button');
             pill.type = 'button';
             pill.className = 'association-filter-pill';
-            const label = `${this.associationFilter.type}: ${this.associationFilter.value}`;
+            const label = `${this.associationFilter.type}: ${this.associationFilter.type === 'file' ? fileAssociationName(this.associationFilter) : this.associationFilter.value}`;
             pill.setAttribute('aria-label', `${t('ui.text.clearGrouping')}: ${label}`);
             const text = document.createElement('span');
             text.textContent = label;
@@ -2272,8 +2382,9 @@ class TaskWorkspace extends HTMLElement {
                 }
                 const name = document.createElement('span');
                 name.className = 'association-button-label';
-                name.textContent = value;
-                name.title = value;
+                const displayValue = type === 'file' ? fileAssociationName({ type, value }) : value;
+                name.textContent = displayValue;
+                name.title = displayValue;
 
                 const number = document.createElement('span');
                 number.className = 'nav-count';
@@ -2473,6 +2584,7 @@ class TaskWorkspace extends HTMLElement {
                 if (item === options.source) item._task = cloneValue(updated);
                 else item.task = updated;
             });
+            this.renderTodaySchedule();
             this.renderCounts();
             this.renderStats();
             this.renderAssociations();
@@ -2619,15 +2731,60 @@ class TaskWorkspace extends HTMLElement {
         };
     }
 
-    downloadData() {
-        const data = JSON.stringify(this.exportData(), null, 2);
-        downloadBlob(new Blob([data], { type: 'application/json' }), `taskimatic-data-${new Date().toISOString().slice(0, 10)}.json`);
-        this.querySelector('backup-tracker')?.recordBackup();
-        this.toast(t('ui.text.workspaceDataExported'));
-        return this.exportData();
+    async requestDataTransfer(action) {
+        try {
+            await this.ready;
+            // JSON remains usable in browsers without OPFS support.
+            const files = globalThis.navigator?.storage?.getDirectory ? await fileRepo.list() : [];
+            if (!files.length) return this.performDataTransfer(action, false, true);
+            const dialog = this.querySelector('.data-transfer-dialog');
+            if (dialog.open) return;
+            this.dataTransferAction = action;
+            dialog.querySelector('#data-transfer-title').textContent = t(action === 'import' ? 'ui.text.importData' : 'ui.text.exportData');
+            dialog.querySelector('.include-associated-files').checked = false;
+            dialog.querySelector('.data-transfer-hint').textContent = t('ui.text.jsonDataFileHint');
+            dialog.showModal();
+        } catch (error) { this.toast(t('ui.text.dataTransferFailed', {action, error: error.message})); }
     }
 
-    async _importData(input, options = {}) {
+    performDataTransfer(action, includeFiles, emptyRepo = false) {
+        if (action === 'import') {
+            const input = this.querySelector('.import-input');
+            // A fresh browser must still be able to restore an existing ZIP backup.
+            input.accept = includeFiles ? '.zip,application/zip' : emptyRepo
+                ? '.json,application/json,.zip,application/zip' : '.json,application/json';
+            input.click();
+        } else {
+            Promise.resolve(this.downloadData(includeFiles)).catch(error => this.toast(t('ui.text.dataTransferFailed', {action: 'export', error: error.message})));
+        }
+    }
+
+    async downloadData(includeFiles = false) {
+        const snapshot = this.exportData();
+        const data = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+        const archive = includeFiles ? await createZip([
+            { name: 'taskimatic-data.json', data },
+            { name: 'taskimatic-files.zip', data: await fileRepo.exportZip() }
+        ]) : data;
+        downloadBlob(archive, `taskimatic-data-${new Date().toISOString().slice(0, 10)}.${includeFiles ? 'zip' : 'json'}`);
+        this.querySelector('backup-tracker')?.recordBackup();
+        this.toast(t('ui.text.workspaceDataExported'));
+        return snapshot;
+    }
+
+    async importDataFile(file) {
+        // Inspect the signature as file-picker filters are only a browser hint.
+        const signature = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+        if (signature[0] !== 0x50 || signature[1] !== 0x4b) return this.importData(await file.text(), { strategy: 'merge' });
+        const entries = await readZip(file);
+        const data = entries.get('taskimatic-data.json');
+        const files = entries.get('taskimatic-files.zip');
+        if (!data || !files) throw new Error(t('ui.text.invalidDataZip'));
+        const input = await data.text();
+        return this.enqueueMutation(() => this._importData(input, { strategy: 'merge' }, files));
+    }
+
+    async _importData(input, options = {}, files = null) {
         let rawSettings = null;
         if (typeof input === 'string') {
             try { rawSettings = JSON.parse(input)?.settings; } catch {}
@@ -2644,6 +2801,9 @@ class TaskWorkspace extends HTMLElement {
             return [kind, [...merged.values()]];
         }));
         validateWorkspaceLinks(snapshot);
+        // Validate workspace links first; FileRepo verifies every file before writing.
+        // Restore bytes before settings can trigger a language-change navigation.
+        if (files) await fileRepo.importZip(files);
         await this.repository.replaceWorkspace(snapshot);
         Object.assign(this, snapshot);
         invalidateDurationCache();

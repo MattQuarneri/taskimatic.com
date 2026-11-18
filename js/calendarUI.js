@@ -1,7 +1,8 @@
 /**
  * Standalone interactive Calendar Web Component (<calendar-ui>).
  * Connect to any compatible calendar provider (e.g. gTools or msTools) via:
- *   Calendar.connect(gTools, { mode: 'day' | 'week', date, calendarId })
+ * Theme with --calendar-base-color, --calendar-text-color, --calendar-line-color, and --calendar-accent-color.
+ *   Calendar.connect(gTools, { mode: 'day' | 'week', date, calendarId, sleepRange: '0:00-6:00' })
  */
 
 const FALLBACK_EVENT_COLORS = {
@@ -80,7 +81,21 @@ function parseDateProp(val) {
     return Number.isNaN(parsed.getTime()) ? new Date() : new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
 }
 
-function layoutOverlappingSlots(timedEvents) {
+// Sleep boundaries follow the calendar's 15-minute time boxes. Empty/null shows all hours.
+function parseSleepRange(value) {
+    if (value == null || String(value).trim() === '') return null;
+    const match = /^(\d{1,2}):([0-5]\d)\s*-\s*(\d{1,2}):([0-5]\d)$/.exec(String(value).trim());
+    if (!match) throw new RangeError('sleepRange must use H:MM-H:MM, for example 0:00-6:00.');
+    const [, startHour, startMinute, endHour, endMinute] = match.map(Number);
+    const start = startHour * 60 + startMinute;
+    const end = endHour * 60 + endMinute;
+    if (startHour > 23 || endHour > 24 || end > 1440 || start % 15 || end % 15 || start === 0 && end === 1440) {
+        throw new RangeError('sleepRange must leave visible time and use 15-minute boundaries between 0:00 and 24:00.');
+    }
+    return start === end ? null : { start: start / 15, end: end / 15 };
+}
+
+function layoutOverlappingSlots(timedEvents, isVisible = () => true) {
     const items = timedEvents.map((ev) => {
         const s = new Date(ev.start.dateTime);
         const e = new Date(ev.end?.dateTime || s.getTime() + 15 * 60 * 1000);
@@ -89,7 +104,7 @@ function layoutOverlappingSlots(timedEvents) {
         const startSlot = Math.floor(startMin / 15);
         const endSlot = Math.max(startSlot + 1, Math.ceil(rawEndMin / 15));
         return { event: ev, startSlot, endSlot, col: 0, totalCols: 1 };
-    }).sort((a, b) => a.startSlot - b.startSlot || a.endSlot - b.endSlot);
+    }).filter(isVisible).sort((a, b) => a.startSlot - b.startSlot || a.endSlot - b.endSlot);
 
     const clusters = [];
     let current = [];
@@ -128,10 +143,19 @@ function defineCalendarUIElement() {
     if (typeof customElements === 'undefined' || customElements.get('calendar-ui')) return;
 
     class CalendarUIElement extends HTMLElement {
+        static get observedAttributes() { return ['sleep-range']; }
+
+        attributeChangedCallback(name, oldValue, value) {
+            if (name === 'sleep-range' && value !== oldValue) this.sleepRange = value ?? '0:00-6:00';
+        }
+
         constructor() {
             super();
             this.attachShadow({ mode: 'open' });
             this._provider = null;
+            this._sleepRange = '0:00-6:00';
+            this._sleepSlots = { start: 0, end: 24 };
+            this._slotOffsets = Array.from({ length: 97 }, (_, slot) => Math.max(0, slot - 24) * 18);
             this._mode = 'day';
             this._date = new Date();
             this._calendarId = 'primary';
@@ -144,6 +168,88 @@ function defineCalendarUIElement() {
             this._loading = false;
             this._error = '';
             this._hasInitialScroll = false;
+        }
+
+        set sleepRange(value) {
+            const range = parseSleepRange(value);
+            this._sleepSlots = range;
+            this._sleepRange = range ? `${Math.floor(range.start / 4)}:${String(range.start % 4 * 15).padStart(2, '0')}-${Math.floor(range.end / 4)}:${String(range.end % 4 * 15).padStart(2, '0')}` : null;
+            const offsets = [0];
+            for (let slot = 0; slot < 96; slot++) offsets.push(offsets.at(-1) + (this._isVisibleSlot(slot) ? 18 : 0));
+            this._slotOffsets = offsets;
+            if (this.isConnected) this._render();
+        }
+        get sleepRange() { return this._sleepRange; }
+
+        _isVisibleSlot(slot) {
+            const range = this._sleepSlots;
+            if (slot < 0 || slot >= 96) return false;
+            if (!range) return true;
+            return range.start < range.end
+                ? slot < range.start || slot >= range.end
+                : slot >= range.end && slot < range.start;
+        }
+
+        _visibleSlotCount(start, end) {
+            let count = 0;
+            for (let slot = Math.max(0, start); slot < Math.min(96, end); slot++) {
+                if (this._isVisibleSlot(slot)) count++;
+            }
+            return count;
+        }
+
+        _visibleStartSlot(slot) {
+            slot = Math.max(0, Math.min(95, slot));
+            for (let next = slot; next < 96; next++) if (this._isVisibleSlot(next)) return next;
+            for (let previous = slot; previous >= 0; previous--) if (this._isVisibleSlot(previous)) return previous;
+        }
+
+        set taskSchedule(schedule) {
+            this._taskSchedule = schedule;
+            if (this.isConnected) this._render();
+        }
+        get taskSchedule() { return this._taskSchedule; }
+
+        _localEvents() {
+            const tasks = new Map((this._taskSchedule?.tasks || []).map(({ color, completesAt, ...task }) => [task.id, task]));
+            return (this._taskSchedule?.segments || []).flatMap((segment, index) => {
+                const events = [];
+                // Split at local midnight so long schedules remain visible on each day.
+                let start = new Date(segment.start);
+                const end = new Date(segment.end);
+                while (start < end) {
+                    const midnight = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
+                    const stop = new Date(Math.min(end.getTime(), midnight.getTime()));
+                    events.push({ id: `local:${segment.taskId || "break"}:${index}:${localDateKey(start)}`, summary: segment.text || 'Break',
+                        start: { dateTime: start.toISOString() }, end: { dateTime: stop.toISOString() },
+                        _local: true, _task: tasks.get(segment.taskId), _background: segment.color });
+                    start = stop;
+                }
+                return events;
+            });
+        }
+
+        _slotTop(slot) { return this._slotOffsets[Math.max(0, Math.min(96, slot))]; }
+
+        _slotAtY(y) {
+            for (let slot = 0; slot < 96; slot++) {
+                if (this._isVisibleSlot(slot) && y < this._slotTop(slot + 1)) return slot;
+            }
+            for (let slot = 95; slot >= 0; slot--) if (this._isVisibleSlot(slot)) return slot + 1;
+            return 96;
+        }
+
+        _layoutTimeGrid() {
+            const root = this.shadowRoot;
+            const grid = root.querySelector('.gc-grid');
+            if (!grid) return;
+            grid.style.height = `${this._slotTop(96)}px`;
+            root.querySelectorAll('.gc-slot-line').forEach(line => {
+                line.style.top = `${this._slotTop(Number(line.dataset.slot))}px`;
+            });
+            root.querySelectorAll('.gc-hour-label').forEach(label => {
+                label.style.top = `${this._slotTop(Number(label.dataset.slot)) || 8}px`;
+            });
         }
 
         set provider(toolsObj) {
@@ -172,6 +278,19 @@ function defineCalendarUIElement() {
 
         connectedCallback() {
             this.refresh();
+            this._nowTimer = setInterval(() => this._updateNowLine(), 60000);
+        }
+
+        disconnectedCallback() { clearInterval(this._nowTimer); }
+
+        _updateNowLine(now = new Date()) {
+            const minutes = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+            const slot = Math.floor(minutes / 15);
+            this.shadowRoot.querySelectorAll('.gc-now-line').forEach(line => {
+                const visible = line.parentElement.dataset.day === localDateKey(now) && this._isVisibleSlot(slot);
+                line.hidden = !visible;
+                if (visible) line.style.top = `${this._slotTop(slot) + (minutes % 15) / 15 * (this._slotTop(slot + 1) - this._slotTop(slot))}px`;
+            });
         }
 
         _rangeBounds() {
@@ -205,10 +324,12 @@ function defineCalendarUIElement() {
 
         async refresh() {
             if (!this._provider) {
-                this._error = 'No calendar provider connected. Use Calendar.connect(gTools).';
+                this._error = '';
+                this._events = [];
                 this._render();
                 return;
             }
+            const request = this._refreshRequest = (this._refreshRequest || 0) + 1;
             this._loading = true;
             this._error = '';
             this._render();
@@ -218,23 +339,40 @@ function defineCalendarUIElement() {
                     this._provider.getEvents({ start, end, calendarId: this._calendarId, maxResults: 250 }),
                     this._loadPalette()
                 ]);
+                if (request !== this._refreshRequest) return;
                 this._events = events;
                 this._colors = palette;
             } catch (err) {
+                if (request !== this._refreshRequest) return;
+                this._events = [];
                 this._error = err.message || 'Failed to load calendar events.';
             } finally {
+                if (request !== this._refreshRequest) return;
                 this._loading = false;
                 this._render();
-                if (!this._hasInitialScroll) {
-                    const scroller = this.shadowRoot?.querySelector('.gc-scroll');
-                    if (scroller) {
-                        const now = new Date();
-                        const minutes = now.getHours() * 60 + now.getMinutes();
-                        scroller.scrollTop = Math.max(0, minutes / 15 * 18 - 72);
-                        this._hasInitialScroll = true;
-                    }
-                }
+
             }
+        }
+
+        _scrollToCurrentTime(now = new Date()) {
+            const scroller = this.shadowRoot?.querySelector('.gc-scroll');
+            // Hidden tabs have no scrollable viewport. Retry when Times becomes visible.
+            if (!scroller?.clientHeight) return;
+            const minutes = now.getHours() * 60 + now.getMinutes();
+            const slot = Math.floor(minutes / 15);
+            const top = this._slotTop(slot) + (minutes % 15) / 15 * (this._slotTop(slot + 1) - this._slotTop(slot));
+            scroller.scrollTop = Math.max(0, top - 72);
+            this._hasInitialScroll = true;
+        }
+
+        async scrollToNow() {
+            const now = new Date();
+            if (!this._rangeBounds().days.some(day => localDateKey(day) === localDateKey(now))) {
+                this._date = parseDateProp(now);
+                await this.refresh();
+            }
+            this._layoutTimeGrid();
+            this._scrollToCurrentTime(now);
         }
 
         scrollToEvent(event) {
@@ -255,7 +393,7 @@ function defineCalendarUIElement() {
                 const dt = new Date(event.start.dateTime);
                 if (!Number.isNaN(dt.getTime())) {
                     const slot = Math.floor((dt.getHours() * 60 + dt.getMinutes()) / 15);
-                    boxTop = slot * 18;
+                    boxTop = this._slotTop(slot);
                 }
             }
             if (!Number.isFinite(boxTop)) return;
@@ -336,24 +474,54 @@ function defineCalendarUIElement() {
 
         _renderEventBox(item) {
             const { event, startSlot, endSlot, col, totalCols } = item;
-            const slotPx = 18;
-            const top = startSlot * slotPx;
-            const height = Math.max(slotPx - 2, (endSlot - startSlot) * slotPx - 2);
+            const top = this._slotTop(startSlot);
+            const height = Math.max(16, this._slotTop(endSlot) - top - 2);
             const widthPct = 100 / totalCols;
             const leftPct = col * widthPct;
 
             const colorEntry = event._isDraft
-                ? { background: '#e5e7eb', foreground: '#111827' }
-                : (this._colors[event.colorId] || { background: '#2563eb', foreground: '#ffffff' });
+                ? { background: 'var(--calendar-line-color, #e5e7eb)', foreground: 'var(--calendar-text-color, #111827)' }
+                : (this._colors[event.colorId] || { background: 'var(--calendar-accent-color, #2563eb)', foreground: 'var(--calendar-base-color, #ffffff)' });
             const box = document.createElement('div');
             box.className = event._isDraft ? 'gc-event gc-event-draft' : 'gc-event';
             if (event.id) box.dataset.eventId = String(event.id);
+            box.dataset.startSlot = startSlot;
+            box.dataset.endSlot = endSlot;
             box.style.top = `${top}px`;
             box.style.height = `${height}px`;
             box.style.left = `calc(${leftPct}% + 2px)`;
             box.style.width = `calc(${widthPct}% - 4px)`;
             box.style.backgroundColor = colorEntry.background;
             box.style.color = colorEntry.foreground;
+
+            if (event._local) {
+                box.classList.add('gc-local-event');
+                box.style.backgroundColor = event._background
+                    ? `color-mix(in srgb, var(--calendar-base-color, #fff) 55%, ${event._background})`
+                    : 'var(--calendar-surface-color, #f3f4f6)';
+                box.style.color = 'var(--calendar-text-color, #111827)';
+                box.textContent = event.summary;
+                const format = value => new Date(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                box.title = `${event.summary}: ${format(event.start.dateTime)}–${format(event.end.dateTime)}`;
+                if (event._task) {
+                    box.classList.add('gc-task-event');
+                    box.setAttribute('role', 'button');
+                    box.setAttribute('aria-label', `${box.title} — Edit task`);
+                    box.tabIndex = 0;
+                    const open = () => this.dispatchEvent(new CustomEvent('calendar:task-open', {
+                        detail: { taskId: event._task.id }, bubbles: true, composed: true
+                    }));
+                    box.addEventListener('click', event => { event.stopPropagation(); open(); });
+                    box.addEventListener('keydown', event => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            open();
+                        }
+                    });
+                }
+                return box;
+            }
 
             if (this._editingEventId === event.id) {
                 box.classList.add('gc-event-editing');
@@ -440,13 +608,13 @@ function defineCalendarUIElement() {
                 queueMicrotask(() => input.focus());
             } else {
                 const startStr = new Date(event.start.dateTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-                box.title = `${event.summary || 'Untitled'} (${startStr}) — Click to edit, drag to move`;
+                box.title = `${event.summary || 'Untitled'} (${startStr})${event._source ? ` · ${event._source}` : ''} — Click to edit, drag to move`;
                 const titleEl = document.createElement('span');
                 titleEl.className = 'gc-event-title';
                 titleEl.textContent = event.summary || '(Untitled)';
                 const timeEl = document.createElement('span');
                 timeEl.className = 'gc-event-time';
-                timeEl.textContent = startStr;
+                timeEl.textContent = event._source ? `${startStr} · ${event._source}` : startStr;
                 const resizeHandle = document.createElement('div');
                 resizeHandle.className = 'gc-resize-handle';
                 resizeHandle.title = 'Drag to resize (15 min increments)';
@@ -458,7 +626,6 @@ function defineCalendarUIElement() {
 
         _attachDragHandlers(box, resizeHandle, item) {
             const { event, startSlot, endSlot } = item;
-            const slotPx = 18;
             const durationSlots = Math.max(1, endSlot - startSlot);
 
             const commitTimeChange = async (targetDateKey, newStartSlot, newEndSlot) => {
@@ -498,9 +665,9 @@ function defineCalendarUIElement() {
                 const dayKey = colEl?.dataset.day || localDateKey(new Date(event.start.dateTime));
 
                 const onMove = (ev) => {
-                    const deltaSlots = Math.round((ev.clientY - startY) / slotPx);
+                    const deltaSlots = this._slotAtY(this._slotTop(endSlot) + ev.clientY - startY) - endSlot;
                     currentEndSlot = Math.min(96, Math.max(startSlot + 1, endSlot + deltaSlots));
-                    box.style.height = `${Math.max(slotPx - 2, (currentEndSlot - startSlot) * slotPx - 2)}px`;
+                    box.style.height = `${Math.max(16, this._slotTop(currentEndSlot) - this._slotTop(startSlot) - 2)}px`;
                 };
                 const onUp = () => {
                     window.removeEventListener('pointermove', onMove);
@@ -527,9 +694,10 @@ function defineCalendarUIElement() {
                     moved = true;
                     box.classList.add('gc-event-dragging');
 
-                    const deltaSlots = Math.round((ev.clientY - startY) / slotPx);
-                    currentStartSlot = Math.max(0, Math.min(96 - durationSlots, startSlot + deltaSlots));
-                    box.style.top = `${currentStartSlot * slotPx}px`;
+                    const deltaSlots = this._slotAtY(this._slotTop(startSlot) + ev.clientY - startY) - startSlot;
+                    currentStartSlot = this._visibleStartSlot(Math.max(0, Math.min(96 - durationSlots, startSlot + deltaSlots)));
+                    currentStartSlot = Math.min(96 - durationSlots, currentStartSlot);
+                    box.style.top = `${this._slotTop(currentStartSlot)}px`;
 
                     if (this._mode === 'week') {
                         const hoveredCol = cols.find((c) => {
@@ -719,7 +887,7 @@ function defineCalendarUIElement() {
         }
 
         _attachDraftSlotHandlers(grid) {
-            const slotPx = 18;
+            if (!this._provider?.newEvent) return;
             const draftSlots = 1; // 15-minute default timebox
             let previewEl = null;
             let isDragging = false;
@@ -739,7 +907,7 @@ function defineCalendarUIElement() {
 
             const slotFromY = (col, clientY) => {
                 const rect = col.getBoundingClientRect();
-                return Math.max(0, Math.min(96 - draftSlots, Math.floor((clientY - rect.top) / slotPx)));
+                return this._visibleStartSlot(Math.min(96 - draftSlots, this._slotAtY(clientY - rect.top)));
             };
 
             const formatSlotLabel = (dayKey, slot) => {
@@ -753,8 +921,8 @@ function defineCalendarUIElement() {
             const positionPreview = (col, slot, active = false) => {
                 const el = ensurePreview();
                 el.classList.toggle('gc-draft-active', active);
-                el.style.top = `${slot * slotPx}px`;
-                el.style.height = `${draftSlots * slotPx - 2}px`;
+                el.style.top = `${this._slotTop(slot)}px`;
+                el.style.height = `${this._slotTop(slot + draftSlots) - this._slotTop(slot) - 2}px`;
                 el.textContent = formatSlotLabel(col.dataset.day, slot);
                 if (el.parentNode !== col) col.appendChild(el);
             };
@@ -902,49 +1070,64 @@ function defineCalendarUIElement() {
                 : formatWeekHeader(days[0], days[6]);
 
             const root = this.shadowRoot;
+            const localEvents = this._localEvents();
             const prevScrollTop = root.querySelector('.gc-scroll')?.scrollTop;
             root.innerHTML = `
                 <style>
-                    :host { display: block; font-family: system-ui, -apple-system, sans-serif; color: #111827; background: #fff; border: 1px solid #e5e7eb; border-radius: 0.75rem; overflow: hidden; }
-                    .gc-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid #e5e7eb; background: #f9fafb; flex-wrap: wrap; }
-                    .gc-heading-btn { margin: 0; font: inherit; font-size: 1rem; font-weight: 600; background: none; border: none; padding: 0.15rem 0.4rem; border-radius: 0.375rem; cursor: pointer; color: #111827; text-align: left; }
-                    .gc-heading-btn:hover { background: #e5e7eb; }
-                    .gc-calbox { padding: 0.75rem 1rem; border-bottom: 1px solid #e5e7eb; background: #f8fafc; }
+                    :host { --calendar-surface-color: color-mix(in srgb, var(--calendar-base-color, #fff) 94%, var(--calendar-text-color, #111827)); --calendar-muted-color: color-mix(in srgb, var(--calendar-text-color, #111827) 65%, var(--calendar-base-color, #fff)); }
+                    :host { display: block; font-family: system-ui, -apple-system, sans-serif; color: var(--calendar-text-color, #111827); background: var(--calendar-base-color, #fff); border: 1px solid var(--calendar-line-color, #e5e7eb); border-radius: 0.75rem; overflow: hidden; }
+                    :host([fill-height]) { display: flex; flex-direction: column; height: 100%; min-height: 0; box-sizing: border-box; }
+                    :host([fill-height]) .gc-scroll { flex: 1 1 0; min-height: 0; max-height: none; }
+                    :host([fill-height]) .gc-toolbar, :host([fill-height]) .gc-calbox,
+                    :host([fill-height]) .gc-all-day, :host([fill-height]) .gc-error { flex-shrink: 0; }
+                    .gc-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--calendar-line-color, #e5e7eb); background: var(--calendar-surface-color, #f9fafb); flex-wrap: wrap; }
+                    .gc-heading-btn { margin: 0; font: inherit; font-size: 1rem; font-weight: 600; background: none; border: none; padding: 0.15rem 0.4rem; border-radius: 0.375rem; cursor: pointer; color: var(--calendar-text-color, #111827); text-align: left; }
+                    .gc-heading-btn:hover { background: var(--calendar-line-color, #e5e7eb); }
+                    .gc-calbox { padding: 0.75rem 1rem; border-bottom: 1px solid var(--calendar-line-color, #e5e7eb); background: var(--calendar-surface-color, #f8fafc); }
                     .gc-cb-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
-                    .gc-cb-title { font-size: 0.875rem; font-weight: 600; color: #111827; }
+                    .gc-cb-title { font-size: 0.875rem; font-weight: 600; color: var(--calendar-text-color, #111827); }
                     .gc-cb-nav { display: flex; gap: 0.25rem; }
-                    .gc-cb-nav button { font: inherit; font-size: 0.85rem; width: 1.75rem; height: 1.75rem; border: 1px solid #d1d5db; background: #fff; border-radius: 0.375rem; cursor: pointer; color: #374151; }
-                    .gc-cb-nav button:hover { background: #f3f4f6; }
+                    .gc-cb-nav button { font: inherit; font-size: 0.85rem; width: 1.75rem; height: 1.75rem; border: 1px solid var(--calendar-line-color, #d1d5db); background: var(--calendar-base-color, #fff); border-radius: 0.375rem; cursor: pointer; color: var(--calendar-text-color, #374151); }
+                    .gc-cb-nav button:hover { background: var(--calendar-surface-color, #f3f4f6); }
                     .gc-cb-grid { display: grid; grid-template-columns: 2.5rem repeat(7, minmax(0, 1fr)); gap: 0.2rem; align-items: center; text-align: center; }
-                    .gc-cb-dow { font-size: 0.7rem; font-weight: 600; color: #6b7280; padding: 0.2rem 0; }
-                    .gc-cb-week { font: inherit; font-size: 0.7rem; font-weight: 600; color: #6b7280; background: #e5e7eb; border: none; border-radius: 0.25rem; padding: 0.25rem 0.2rem; cursor: pointer; }
-                    .gc-cb-week:hover { background: #2563eb; color: #fff; }
+                    .gc-cb-dow { font-size: 0.7rem; font-weight: 600; color: var(--calendar-muted-color, #6b7280); padding: 0.2rem 0; }
+                    .gc-cb-week { font: inherit; font-size: 0.7rem; font-weight: 600; color: var(--calendar-muted-color, #6b7280); background: var(--calendar-line-color, #e5e7eb); border: none; border-radius: 0.25rem; padding: 0.25rem 0.2rem; cursor: pointer; }
+                    .gc-cb-week:hover { background: var(--calendar-accent-color, #2563eb); color: var(--calendar-base-color, #fff); }
                     .gc-cb-day { font: inherit; font-size: 0.78rem; background: none; border: 1px solid transparent; border-radius: 0.3rem; padding: 0.25rem 0; cursor: pointer; }
-                    .gc-cb-in { font-weight: 700; color: #111827; }
-                    .gc-cb-out { font-weight: 400; color: #9ca3af; }
-                    .gc-cb-day:hover { background: #e5e7eb; }
-                    .gc-cb-today { border-color: #2563eb; color: #2563eb; }
-                    .gc-cb-selected { background: #2563eb !important; color: #fff !important; }
+                    .gc-cb-in { font-weight: 700; color: var(--calendar-text-color, #111827); }
+                    .gc-cb-out { font-weight: 400; color: var(--calendar-muted-color, #9ca3af); }
+                    .gc-cb-day:hover { background: var(--calendar-line-color, #e5e7eb); }
+                    .gc-cb-today { border-color: var(--calendar-accent-color, #2563eb); color: var(--calendar-accent-color, #2563eb); }
+                    .gc-cb-selected { background: var(--calendar-accent-color, #2563eb) !important; color: var(--calendar-base-color, #fff) !important; }
                     .gc-controls { display: flex; gap: 0.35rem; align-items: center; }
-                    .gc-controls button { font: inherit; font-size: 0.75rem; font-weight: 500; padding: 0.35rem 0.65rem; border: 1px solid #d1d5db; background: #fff; border-radius: 0.375rem; cursor: pointer; color: #374151; }
-                    .gc-controls button:hover { background: #f3f4f6; }
-                    .gc-controls button[data-active="true"] { background: #2563eb; color: #fff; border-color: #2563eb; }
+                    .gc-controls button { font: inherit; font-size: 0.75rem; font-weight: 500; padding: 0.35rem 0.65rem; border: 1px solid var(--calendar-line-color, #d1d5db); background: var(--calendar-base-color, #fff); border-radius: 0.375rem; cursor: pointer; color: var(--calendar-text-color, #374151); }
+                    .gc-controls button:hover { background: var(--calendar-surface-color, #f3f4f6); }
+                    .gc-controls button[data-active="true"] { background: var(--calendar-accent-color, #2563eb); color: var(--calendar-base-color, #fff); border-color: var(--calendar-accent-color, #2563eb); }
                     .gc-error { padding: 0.5rem 1rem; background: #fef2f2; color: #b91c1c; font-size: 0.8rem; border-bottom: 1px solid #fecaca; }
-                    .gc-col-headers { display: grid; grid-template-columns: 3.75rem repeat(${days.length}, minmax(0, 1fr)); position: sticky; top: 0; z-index: 40; border-bottom: 1px solid #e5e7eb; background: #fff; }
-                    .gc-col-head { font: inherit; padding: 0.4rem 0.5rem; text-align: center; font-size: 0.75rem; font-weight: 600; color: #374151; border: none; border-left: 1px solid #f3f4f6; background: transparent; cursor: pointer; }
-                    .gc-col-head:hover { background: #f3f4f6; }
-                    .gc-col-head[data-today="true"] { color: #2563eb; background: #eff6ff; }
+                    .gc-col-headers { display: grid; grid-template-columns: 3.75rem repeat(${days.length}, minmax(0, 1fr)); position: sticky; top: 0; z-index: 40; border-bottom: 1px solid var(--calendar-line-color, #e5e7eb); background: var(--calendar-base-color, #fff); }
+                    .gc-col-head { font: inherit; padding: 0.4rem 0.5rem; text-align: center; font-size: 0.75rem; font-weight: 600; color: var(--calendar-text-color, #374151); border: none; border-left: 1px solid var(--calendar-surface-color, #f3f4f6); background: transparent; cursor: pointer; }
+                    .gc-col-head:hover { background: var(--calendar-surface-color, #f3f4f6); }
+                    .gc-col-head[data-today="true"] { color: var(--calendar-accent-color, #2563eb); background: var(--calendar-surface-color, #eff6ff); }
                     .gc-scroll { max-height: 460px; overflow-y: auto; position: relative; scrollbar-gutter: stable; }
-                    .gc-grid { display: grid; grid-template-columns: 3.75rem repeat(${days.length}, minmax(0, 1fr)); position: relative; height: ${96 * 18}px; }
-                    .gc-times { position: relative; border-right: 1px solid #e5e7eb; background: #fafafa; }
-                    .gc-hour-label { position: absolute; right: 0.4rem; font-size: 0.68rem; color: #6b7280; transform: translateY(-50%); }
-                    .gc-day-col { position: relative; border-left: 1px solid #f3f4f6; background-image: linear-gradient(to bottom, #e5e7eb 1px, transparent 1px), linear-gradient(to bottom, #f3f4f6 1px, transparent 1px); background-size: 100% 72px, 100% 18px; }
-                    .gc-day-col[data-today="true"] { background-color: #f3f4f6; }
+                    .gc-grid { display: grid; grid-template-columns: 3.75rem repeat(${days.length}, minmax(0, 1fr)); position: relative; height: ${this._slotTop(96)}px; }
+                    .gc-times { position: relative; border-right: 1px solid var(--calendar-line-color, #e5e7eb); background: var(--calendar-surface-color, #fafafa); }
+                    .gc-hour-label { position: absolute; right: 0.4rem; font-size: 0.68rem; color: var(--calendar-muted-color, #6b7280); transform: translateY(-50%); }
+                    .gc-day-col { position: relative; border-left: 1px solid var(--calendar-line-color, #e5e7eb);  }
+                    .gc-now-line { position: absolute; left: 0; right: 0; border-top: 2px solid #000; pointer-events: none; z-index: 36; }
+                    .gc-now-line[hidden] { display: none; }
+                    .gc-slot-line { position: absolute; left: 0; right: 0; border-top: 1px solid color-mix(in srgb, var(--calendar-line-color, #e5e7eb) 50%, transparent); pointer-events: none; }
+                    .gc-slot-line[data-hour="true"] { border-color: var(--calendar-line-color, #e5e7eb); }
+                    .gc-day-col[data-today="true"] { background-color: var(--calendar-surface-color, #f3f4f6); }
                     .gc-event { position: absolute; border-radius: 0.3rem; padding: 0.15rem 0.45rem 0.15rem 0.35rem; font-size: 0.72rem; line-height: 1.2; overflow: hidden; cursor: grab; box-sizing: border-box; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); display: flex; gap: 0.3rem; align-items: baseline; user-select: none; touch-action: none; }
+                    .gc-local-event { cursor: default; touch-action: auto; border: 1px solid var(--calendar-line-color, #e5e7eb); }
+                    .gc-task-event { cursor: pointer; }
+                    .gc-task-event:focus-visible { outline: 2px solid var(--calendar-accent-color, #2563eb); outline-offset: 1px; z-index: 35; }
+                    .gc-all-day { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; font-size: 12px; }
+                    .gc-all-day span { padding: 4px 8px; background: var(--calendar-surface-color, #eff6ff); border-radius: 4px; }
                     .gc-event-dragging { opacity: 0.85; cursor: grabbing; z-index: 30; box-shadow: 0 10px 18px rgb(0 0 0 / 0.22); }
                     .gc-event-saving { opacity: 0.55; pointer-events: none; filter: grayscale(0.3); }
-                    .gc-event-draft { border: 1px dashed #6b7280; }
-                    .gc-draft-preview { position: absolute; left: 2px; right: 2px; border-radius: 0.3rem; background: rgb(156 163 175 / 0.35); border: 1px dashed #6b7280; color: #374151; font-size: 0.7rem; font-weight: 500; padding: 0.15rem 0.35rem; box-sizing: border-box; pointer-events: none; z-index: 10; display: flex; align-items: center; }
+                    .gc-event-draft { border: 1px dashed var(--calendar-muted-color, #6b7280); }
+                    .gc-draft-preview { position: absolute; left: 2px; right: 2px; border-radius: 0.3rem; background: rgb(156 163 175 / 0.35); border: 1px dashed var(--calendar-muted-color, #6b7280); color: var(--calendar-text-color, #374151); font-size: 0.7rem; font-weight: 500; padding: 0.15rem 0.35rem; box-sizing: border-box; pointer-events: none; z-index: 10; display: flex; align-items: center; }
                     .gc-draft-preview.gc-draft-active { background: rgb(156 163 175 / 0.55); border-style: solid; z-index: 25; }
                     .gc-resize-handle { position: absolute; right: 2px; bottom: 2px; width: 10px; height: 10px; cursor: ns-resize; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; opacity: 0.65; border-radius: 1px; }
                     .gc-resize-handle:hover { opacity: 1; }
@@ -952,36 +1135,37 @@ function defineCalendarUIElement() {
                     .gc-event-time { font-size: 0.65rem; opacity: 0.85; white-space: nowrap; }
                     .gc-event-editing { padding: 0.35rem; box-shadow: 0 8px 16px rgb(0 0 0 / 0.2); }
                     .gc-edit-form { display: flex; flex-direction: column; gap: 0.25rem; width: 100%; }
-                    .gc-edit-form input, .gc-edit-form select { font: inherit; font-size: 0.75rem; padding: 0.2rem 0.3rem; border-radius: 0.25rem; border: 1px solid #d1d5db; color: #111827; background: #fff; }
+                    .gc-edit-form input, .gc-edit-form select { font: inherit; font-size: 0.75rem; padding: 0.2rem 0.3rem; border-radius: 0.25rem; border: 1px solid var(--calendar-line-color, #d1d5db); color: var(--calendar-text-color, #111827); background: var(--calendar-base-color, #fff); }
                     .gc-color-picker { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 0; padding: 6px; border: 0; }
-                    .gc-color-swatch { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; padding: 0; border: 1px solid rgb(0 0 0 / 0.2); border-radius: 50%; cursor: pointer; color: #fff; font-size: 16px; font-weight: 700; text-shadow: 0 1px 3px #111827; }
-                    .gc-color-swatch[aria-pressed="true"] { outline: 2px solid #111827; outline-offset: 2px; }
-                    .gc-color-swatch:focus-visible { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 5px #111827; }
+                    .gc-color-swatch { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; padding: 0; border: 1px solid rgb(0 0 0 / 0.2); border-radius: 50%; cursor: pointer; color: var(--calendar-base-color, #fff); font-size: 16px; font-weight: 700; text-shadow: 0 1px 3px var(--calendar-text-color, #111827); }
+                    .gc-color-swatch[aria-pressed="true"] { outline: 2px solid var(--calendar-text-color, #111827); outline-offset: 2px; }
+                    .gc-color-swatch:focus-visible { outline: 3px solid var(--calendar-base-color, #fff); outline-offset: 2px; box-shadow: 0 0 0 5px var(--calendar-text-color, #111827); }
                     .gc-color-swatch:disabled { cursor: default; opacity: 0.6; }
                     .gc-edit-actions { display: flex; gap: 0.25rem; }
-                    .gc-edit-actions button { font: inherit; font-size: 0.7rem; padding: 0.2rem 0.45rem; border-radius: 0.25rem; border: 1px solid #d1d5db; cursor: pointer; background: #fff; color: #111827; }
-                    .gc-edit-actions button[type="submit"] { background: #111827; color: #fff; border-color: #111827; }
-                    dialog.gc-more-dialog { border: 1px solid #e5e7eb; border-radius: 0.75rem; padding: 0; width: min(32rem, calc(100vw - 2rem)); box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.18); font-family: inherit; color: #111827; }
+                    .gc-edit-actions button { font: inherit; font-size: 0.7rem; padding: 0.2rem 0.45rem; border-radius: 0.25rem; border: 1px solid var(--calendar-line-color, #d1d5db); cursor: pointer; background: var(--calendar-base-color, #fff); color: var(--calendar-text-color, #111827); }
+                    .gc-edit-actions button[type="submit"] { background: var(--calendar-text-color, #111827); color: var(--calendar-base-color, #fff); border-color: var(--calendar-text-color, #111827); }
+                    dialog.gc-more-dialog { border: 1px solid var(--calendar-line-color, #e5e7eb); border-radius: 0.75rem; padding: 0; width: min(32rem, calc(100vw - 2rem)); box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.18); font-family: inherit; color: var(--calendar-text-color, #111827); background: var(--calendar-base-color, #fff); }
                     dialog.gc-more-dialog:modal { overscroll-behavior: contain; }
                     dialog.gc-more-dialog::backdrop { background: rgb(15 23 42 / 0.55); overflow: hidden; overscroll-behavior: contain; }
-                    .gc-dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.85rem 1rem; border-bottom: 1px solid #f3f4f6; }
+                    .gc-dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.85rem 1rem; border-bottom: 1px solid var(--calendar-surface-color, #f3f4f6); }
                     .gc-dlg-head h4 { margin: 0; font-size: 0.95rem; font-weight: 600; }
-                    .gc-dlg-ext { font-size: 0.75rem; color: #2563eb; text-decoration: none; font-weight: 500; }
+                    .gc-dlg-ext { font-size: 0.75rem; color: var(--calendar-accent-color, #2563eb); text-decoration: none; font-weight: 500; }
                     .gc-dlg-ext:hover { text-decoration: underline; }
                     .gc-dlg-form { display: flex; flex-direction: column; gap: 0.65rem; padding: 1rem; font-size: 0.8rem; }
-                    .gc-dlg-form label { display: flex; flex-direction: column; gap: 0.2rem; font-weight: 500; color: #374151; }
-                    .gc-dlg-form input, .gc-dlg-form select, .gc-dlg-form textarea { font: inherit; padding: 0.4rem 0.5rem; border: 1px solid #d1d5db; border-radius: 0.375rem; color: #111827; background: #fff; }
+                    .gc-dlg-form label { display: flex; flex-direction: column; gap: 0.2rem; font-weight: 500; color: var(--calendar-text-color, #374151); }
+                    .gc-dlg-form input, .gc-dlg-form select, .gc-dlg-form textarea { font: inherit; padding: 0.4rem 0.5rem; border: 1px solid var(--calendar-line-color, #d1d5db); border-radius: 0.375rem; color: var(--calendar-text-color, #111827); background: var(--calendar-base-color, #fff); }
                     .gc-dlg-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; }
                     .gc-dlg-err { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 0.375rem; padding: 0.4rem 0.6rem; font-size: 0.78rem; }
                     .gc-dlg-actions { display: flex; align-items: center; gap: 0.5rem; padding-top: 0.35rem; }
                     .gc-dlg-spacer { flex: 1; }
-                    .gc-dlg-actions button { font: inherit; font-size: 0.8rem; font-weight: 500; padding: 0.45rem 0.85rem; border-radius: 0.375rem; border: 1px solid #d1d5db; background: #fff; cursor: pointer; }
-                    .gc-dlg-save { background: #2563eb !important; color: #fff !important; border-color: #2563eb !important; }
+                    .gc-dlg-actions button { font: inherit; font-size: 0.8rem; font-weight: 500; padding: 0.45rem 0.85rem; border-radius: 0.375rem; border: 1px solid var(--calendar-line-color, #d1d5db); background: var(--calendar-base-color, #fff); cursor: pointer; }
+                    .gc-dlg-save { background: var(--calendar-accent-color, #2563eb) !important; color: var(--calendar-base-color, #fff) !important; border-color: var(--calendar-accent-color, #2563eb) !important; }
                     .gc-dlg-delete { background: #fef2f2 !important; color: #b91c1c !important; border-color: #fecaca !important; }
                 </style>
                 <div class="gc-toolbar">
                     <button type="button" class="gc-heading-btn" data-toggle-calbox="true" title="Toggle month picker">${headerLabel}${this._loading ? ' (Loading...)' : ''} &#9662;</button>
                     <div class="gc-controls">
+                        ${this._provider?.sources?.length ? '<label>New events <select class="gc-create-source" aria-label="Calendar for new events"></select></label>' : ''}
                         <button type="button" data-nav="-1">&lsaquo; Prev</button>
                         <button type="button" data-nav="today">Now</button>
                         <button type="button" data-nav="1">Next &rsaquo;</button>
@@ -991,6 +1175,7 @@ function defineCalendarUIElement() {
                 </div>
                 ${this._showCalBox ? this._renderCalBox() : ''}
                 ${this._error ? `<div class="gc-error" role="alert"></div>` : ''}
+                <div class="gc-all-day" aria-label="All day events" hidden></div>
                 <div class="gc-scroll">
                 ${this._mode === 'week' ? `<div class="gc-col-headers"><div></div>${days.map((d) => {
                     const key = localDateKey(d);
@@ -1004,15 +1189,35 @@ function defineCalendarUIElement() {
                 </div>
             `;
 
+            const sourceSelect = root.querySelector('.gc-create-source');
+            if (sourceSelect) {
+                for (const source of this._provider.sources) {
+                    const option = document.createElement('option');
+                    option.value = source;
+                    option.textContent = source;
+                    option.selected = source === this._provider.createSource;
+                    sourceSelect.appendChild(option);
+                }
+                sourceSelect.addEventListener('change', () => { this._provider.createSource = sourceSelect.value; });
+            }
             if (this._error) {
                 root.querySelector('.gc-error').textContent = this._error;
             }
 
+            const allDay = root.querySelector('.gc-all-day');
+            for (const event of this._events.filter(event => event.start?.date && event.start.date <= localDateKey(days.at(-1)) && (event.end?.date || event.start.date) > localDateKey(days[0]))) {
+                const label = document.createElement('span');
+                label.textContent = `${event.summary || '(Untitled)'} · All day${event._source ? ` · ${event._source}` : ''}`;
+                allDay.appendChild(label);
+                allDay.hidden = false;
+            }
             const timesCol = root.querySelector('.gc-times');
             for (let h = 0; h < 24; h++) {
+                if (!this._isVisibleSlot(h * 4)) continue;
                 const lbl = document.createElement('span');
                 lbl.className = 'gc-hour-label';
-                lbl.style.top = `${h * 72 + (h === 0 ? 8 : 0)}px`;
+                lbl.dataset.slot = h * 4;
+                lbl.style.top = `${this._slotTop(h * 4) || 8}px`;
                 lbl.textContent = h === 0 ? '12 AM' : h < 12 ? `${h} AM` : h === 12 ? '12 PM' : `${h - 12} PM`;
                 timesCol.appendChild(lbl);
             }
@@ -1024,15 +1229,29 @@ function defineCalendarUIElement() {
                 col.className = 'gc-day-col';
                 col.dataset.day = key;
                 col.dataset.today = this._mode === 'week' && key === localDateKey(new Date());
-                const dayTimed = this._events.filter((ev) => ev.start?.dateTime && localDateKey(new Date(ev.start.dateTime)) === key);
+                for (let slot = 0; slot < 96; slot++) {
+                    if (!this._isVisibleSlot(slot)) continue;
+                    const line = document.createElement('div');
+                    line.className = 'gc-slot-line';
+                    line.dataset.slot = slot;
+                    line.dataset.hour = slot % 4 === 0;
+                    col.appendChild(line);
+                }
+                const nowLine = document.createElement('div');
+                nowLine.className = 'gc-now-line';
+                nowLine.setAttribute('aria-hidden', 'true');
+                col.appendChild(nowLine);
+                const dayTimed = [...this._events, ...localEvents].filter((ev) => ev.start?.dateTime && localDateKey(new Date(ev.start.dateTime)) === key);
                 if (this._draftEvent && localDateKey(new Date(this._draftEvent.start.dateTime)) === key) {
                     dayTimed.push(this._draftEvent);
                 }
-                for (const item of layoutOverlappingSlots(dayTimed)) {
+                for (const item of layoutOverlappingSlots(dayTimed, item => this._visibleSlotCount(item.startSlot, item.endSlot) > 0)) {
                     col.appendChild(this._renderEventBox(item));
                 }
                 grid.appendChild(col);
             }
+            this._layoutTimeGrid();
+            this._updateNowLine();
             this._attachDraftSlotHandlers(grid);
 
             root.querySelector('[data-toggle-calbox]')?.addEventListener('click', () => {
@@ -1073,8 +1292,7 @@ function defineCalendarUIElement() {
                 btn.addEventListener('click', () => {
                     const v = btn.dataset.nav;
                     if (v === 'today') {
-                        this._hasInitialScroll = false;
-                        this.date = new Date();
+                        this.scrollToNow();
                     } else this._shift(Number(v));
                 });
             });
@@ -1085,6 +1303,7 @@ function defineCalendarUIElement() {
                 const scroller = root.querySelector('.gc-scroll');
                 if (scroller) scroller.scrollTop = prevScrollTop;
             }
+            if (!this._hasInitialScroll) this._scrollToCurrentTime();
         }
     }
 
@@ -1092,12 +1311,13 @@ function defineCalendarUIElement() {
 }
 
 export const Calendar = Object.freeze({
-    connect(tools, { mode = 'day', date = new Date(), calendarId = 'primary' } = {}) {
+    connect(tools, { mode = 'day', date = new Date(), calendarId = 'primary', sleepRange = '0:00-6:00' } = {}) {
         if (typeof document === 'undefined' || typeof customElements === 'undefined') {
             throw new Error('Calendar.connect() requires a browser DOM environment.');
         }
         defineCalendarUIElement();
         const el = document.createElement('calendar-ui');
+        el.sleepRange = sleepRange;
         el.provider = tools;
         el.mode = mode === 'week' ? 'week' : 'day';
         el.calendarId = calendarId;

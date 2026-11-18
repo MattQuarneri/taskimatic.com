@@ -1,3 +1,4 @@
+import { installTaskSync } from './task-sync.js';
 import { installTaskAssistant } from './task-assistant.js';
 import { installBackupTracker } from '../webcomp/backuptracker.js';
 import { installSearcherElement } from '../webcomp/searcher-element.js';
@@ -31,6 +32,7 @@ customElements.define('task-workspace', TaskWorkspace);
 const timesConnector = typeof document !== 'undefined' ? document.getElementById('times-connector') : null;
 if (timesConnector) {
     timesConnector.providers = { google: gTools, microsoft: msTools, apple: appleTools };
+    installTaskSync(timesConnector, document.querySelector('task-workspace'));
 }
 installTaskimaticAPI();
 installTaskGuide();
