@@ -4,7 +4,7 @@ const DB_NAME = 'taskimatic-local';
 const DB_VERSION = 5;
 const STORE_NAME = 'tasks';
 const APP_VERSION = '2.2.0';
-const COMMON_PROPERTIES = ['project', 'initiative', 'sub-system', 'feature', 'file', 'client', 'domain', 'work-area', 'dependent-task'];
+const COMMON_PROPERTIES = ['project', 'initiative', 'sub-system', 'feature', 'file', 'client', 'domain', 'work-area', 'dependent-task', 'agent'];
 const TIMER_ACTORS = ['human', 'agent'];
 const COLOR_PALETTE = ['#315f91', '#e65135', '#28785c', '#8a5a94', '#b47720', '#277b84', '#9b3f57'];
 
@@ -157,6 +157,10 @@ function normalizeTask(input = {}) {
         text: cleanString(input.text ?? input.name, 1000) || t('ui.text.untitledTask'),
         notes: cleanString(input.notes, 10000),
         prompts: String(input.prompts ?? '').slice(0, 50000),
+        agentContext: String(input.agentContext ?? '').slice(0, 50000),
+        agentTools: Array.isArray(input.agentTools) ? [...new Set(input.agentTools.filter(name => typeof name === 'string'))] : [],
+        agentCriteria: String(input.agentCriteria ?? '').slice(0, 10000),
+        agentRun: input.agentRun && typeof input.agentRun === 'object' ? cloneValue(input.agentRun) : null,
         estimatedMinutes: [10, 30, 60, 90].includes(Number(input.estimatedMinutes)) ? Number(input.estimatedMinutes) : null,
         agentId: cleanString(input.agentId, 120) || null,
         status: input.status === 'done' || input.completed === true ? 'done' : 'open',

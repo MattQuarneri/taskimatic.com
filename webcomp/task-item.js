@@ -1,3 +1,4 @@
+import { openAgentToolbench } from './agent-toolbench.js';
 import './task-sync-controls.js';
 import { isSyncing } from '../js/task-sync.js';
 import { createFilePill, installFileAssociationEditor } from '../js/file-associations.js';
@@ -10,6 +11,7 @@ class TaskItem extends HTMLElement {
         this._saveTimer = null;
         this._notesSaveTimer = null;
         this._promptsSaveTimer = null;
+        this._agentSaveTimer = null;
         this._editorTab = null;
         this._lastEditorTab = 'notes';
         this._compactTab = 'task';
@@ -137,7 +139,7 @@ class TaskItem extends HTMLElement {
             move('.agent-picker', '[data-compact-panel="task"]');
             move('.agent-form', '[data-compact-panel="task"]');
             move('.notes', '[data-compact-panel="notes"]');
-            move('.prompts', '[data-compact-panel="prompts"]');
+            move('.agent-settings', '[data-compact-panel="prompts"]');
             move('.plan-control', '[data-compact-panel="associations"]');
             move('.meta-row', '[data-compact-panel="associations"]');
             move('.group-editor', '[data-compact-panel="associations"]');
@@ -211,6 +213,8 @@ class TaskItem extends HTMLElement {
         clearTimeout(this._saveTimer);
         clearTimeout(this._notesSaveTimer);
         clearTimeout(this._promptsSaveTimer);
+        clearTimeout(this._agentSaveTimer);
+        this._offAgentTools?.();
         clearTimeout(this._confirmTimer);
     }
 
@@ -401,6 +405,11 @@ class TaskItem extends HTMLElement {
                 .agent-form { display: grid; gap: 4px; max-width: 160px; }
                 .agent-form input { min-width: 0; width: 100%; min-height: 31px; height: auto; padding: 0 5px; border: 1px solid var(--line, #cfc8b8); border-radius: 7px; background: var(--panel, #fffdf7); font-size: var(--font-md, 12px); }
                 .agent-form button { min-height: 27px; height: auto; border: 1px solid var(--line, #cfc8b8); border-radius: 7px; background: var(--paper, #f3efe4); font-size: var(--font-xs, 10px); cursor: pointer; }
+                .agent-settings { display: grid; gap: 10px; padding: 10px; min-width: 0; }
+                .agent-settings label { display: grid; gap: 4px; font-size: 12px; }
+                .agent-settings textarea, .agent-settings select { width: 100%; box-sizing: border-box; min-height: 60px; background: var(--panel, #fffdf7); color: var(--ink, #18242b); border: 1px solid #cfc8b8; border-radius: 6px; padding: 7px; }
+                .agent-result { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; margin: 0; }
+                .agent-run-actions { display: flex; gap: 8px; }
                 .notes, .prompts { display: block; width: 100%; min-height: 48px; max-height: 180px; resize: vertical; border: 1px solid #d6d0c3; border-radius: 0 8px 8px 8px; background: rgba(245,240,229,.55); padding: 8px; color: var(--ink, #18242b); font-size: var(--font-lg, 14px); line-height: 1.45; }
                 .footer { display: flex; align-items: end; justify-content: space-between; gap: 5px; margin: 5px 0 0 5px; }
                 .age { color: var(--muted, #697177); font: 650 var(--font-xs, 10px)/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -463,7 +472,7 @@ class TaskItem extends HTMLElement {
                     <div class="compact-text"></div>
                     <div class="compact-action"></div>
                     <div class="compact-tabs" role="tablist" aria-label="${escapeHTML(t('ui.text.taskTextFields'))}">
-                        ${['task', 'notes', 'prompts', 'associations', 'time', 'sync'].map(tab => `<button type="button" role="tab" id="compact-${tab}-tab" data-compact-tab="${tab}" aria-controls="compact-${tab}-panel">${escapeHTML(tab === 'task' ? uiLabel('Task') : (tab === 'sync' ? 'Sync' : t(`ui.text.${tab}`)))}</button>`).join('')}
+                        ${['task', 'notes', 'prompts', 'associations', 'time', 'sync'].map(tab => `<button type="button" role="tab" id="compact-${tab}-tab" data-compact-tab="${tab}" aria-controls="compact-${tab}-panel">${escapeHTML(tab === 'task' ? uiLabel('Task') : (tab === 'prompts' ? 'Agent' : tab === 'sync' ? 'Sync' : t(`ui.text.${tab}`)))}</button>`).join('')}
                     </div>
                     ${['task', 'notes', 'prompts', 'associations', 'time', 'sync'].map(tab => `<div id="compact-${tab}-panel" role="tabpanel" tabindex="0" data-compact-panel="${tab}" aria-labelledby="compact-${tab}-tab"></div>`).join('')}
                 </div>
@@ -481,7 +490,7 @@ class TaskItem extends HTMLElement {
                                 <span class="estimate-options">${[10, 30, 60, 90].map(minutes => `<label class="estimate-option"><input type="radio" name="estimatedMinutes" value="${minutes}" aria-label="${escapeHTML(t('ui.text.lessThanValue1Minutes', { value1: minutes }))}" ${this._task.estimatedMinutes === minutes ? 'checked' : ''}><span>${escapeHTML(t('ui.text.value3', { value3: minutes }))}</span></label>`).join('')}</span>
                             </div>
                             <div class="editor-tabs" role="tablist" aria-label="${escapeHTML(t('ui.text.taskTextFields'))}">
-                                ${['notes', 'prompts', 'associations', 'time', 'sync'].map(tab => `<button id="task-${tab}-tab" type="button" role="tab" data-editor-tab="${tab}" aria-controls="task-${tab}-panel">${escapeHTML((tab === 'sync' ? 'Sync' : t(`ui.text.${tab}`)))}</button>`).join('')}
+                                ${['notes', 'prompts', 'associations', 'time', 'sync'].map(tab => `<button id="task-${tab}-tab" type="button" role="tab" data-editor-tab="${tab}" aria-controls="task-${tab}-panel">${escapeHTML((tab === 'prompts' ? 'Agent' : tab === 'sync' ? 'Sync' : t(`ui.text.${tab}`)))}</button>`).join('')}
                             </div>
                         </div>
                     </div>
@@ -493,7 +502,14 @@ class TaskItem extends HTMLElement {
                     </div>
                 </div>
                 <div id="task-notes-panel" role="tabpanel" tabindex="0" data-editor-panel="notes" aria-labelledby="task-notes-tab" hidden><textarea class="notes" rows="2" maxlength="10000" placeholder="${escapeHTML(t('ui.text.addNotes'))}" aria-label="${escapeHTML(t('ui.text.taskNotes'))}"></textarea></div>
-                <div id="task-prompts-panel" role="tabpanel" tabindex="0" data-editor-panel="prompts" aria-labelledby="task-prompts-tab" hidden><textarea class="prompts" rows="5" maxlength="50000" placeholder="${escapeHTML(t('ui.text.recordAPrompt'))}" aria-label="${escapeHTML(t('ui.text.taskPrompts'))}"></textarea></div>
+                <div id="task-prompts-panel" role="tabpanel" tabindex="0" data-editor-panel="prompts" aria-labelledby="task-prompts-tab" hidden><div class="agent-settings">
+                    <label>Prompt<textarea class="prompts" rows="5" maxlength="50000" placeholder="What should this agent do?"></textarea></label>
+                    <label>Context<textarea class="agent-context" rows="4" maxlength="50000" placeholder="Background, project paths, relevant records and constraints"></textarea></label>
+                    <label>Tools (select the tools this worker should receive)<select class="agent-tools" multiple size="7"></select></label>
+                    <label>Completion criteria<textarea class="agent-criteria" rows="3" maxlength="10000" placeholder="What must be true, and how should the agent verify it?"></textarea></label>
+                    <div class="agent-run-actions"><button class="agent-run" type="button" ${done || tabled ? 'disabled' : ''}>Run agent</button><button class="agent-stop" type="button">Stop agent</button><button class="agent-open-tools" type="button">Toolbench</button></div>
+                    <p class="agent-run-status" role="status"></p><pre class="agent-result"></pre>
+                </div></div>
                 <div id="task-associations-panel" role="tabpanel" tabindex="0" data-editor-panel="associations" aria-labelledby="task-associations-tab" hidden>
                     <label class="plan-control">${escapeHTML(t('ui.text.planOptional'))}<span class="plan-row"><select class="plan-select" aria-label="${escapeHTML(t('ui.text.taskPlan'))}"></select><button class="open-plan" type="button" ${this._task.planId ? '' : 'hidden'}>${escapeHTML(t('ui.text.openPlan'))}</button></span></label>
                     <div class="meta-row">
@@ -586,6 +602,44 @@ class TaskItem extends HTMLElement {
             this._promptsSaveTimer = setTimeout(savePrompts, 550);
         });
         promptsArea.addEventListener('blur', savePrompts);
+        const contextArea = this.shadowRoot.querySelector('.agent-context');
+        const criteriaArea = this.shadowRoot.querySelector('.agent-criteria');
+        const toolSelect = this.shadowRoot.querySelector('.agent-tools');
+        contextArea.value = this._task.agentContext || '';
+        criteriaArea.value = this._task.agentCriteria || '';
+        const refreshAgentTools = () => {
+            const selected = new Set(this._task.agentTools || []);
+            const catalog = window.taskimatic?.tools.list() || [];
+            const names = [...new Set([...catalog.map(tool => tool.name), ...selected])];
+            toolSelect.replaceChildren(...names.map(name => {
+                const option = new Option(name, name, false, selected.has(name));
+                option.title = catalog.find(tool => tool.name === name)?.description || 'Tool unavailable';
+                return option;
+            }));
+        };
+        refreshAgentTools();
+        this._offAgentTools?.();
+        this._offAgentTools = window.taskimatic?.tools.subscribe?.(refreshAgentTools);
+        const saveAgent = () => {
+            clearTimeout(this._agentSaveTimer);
+            const patch = { agentContext: contextArea.value, agentCriteria: criteriaArea.value, agentTools: [...toolSelect.selectedOptions].map(option => option.value) };
+            if (Object.entries(patch).some(([key, value]) => JSON.stringify(value) !== JSON.stringify(this._task[key]))) this.emit('task-agent-config-change', { patch });
+        };
+        for (const area of [contextArea, criteriaArea]) {
+            area.addEventListener('input', () => { clearTimeout(this._agentSaveTimer); this._agentSaveTimer = setTimeout(saveAgent, 550); });
+            area.addEventListener('blur', saveAgent);
+        }
+        toolSelect.addEventListener('change', saveAgent);
+        const run = this._task.agentRun;
+        this.shadowRoot.querySelector('.agent-run-status').textContent = run ? `Agent: ${run.status}${run.error ? ' — ' + run.error : ''}` : 'Ready. Select tools and a configured Meme model before running.';
+        this.shadowRoot.querySelector('.agent-result').textContent = run?.result || '';
+        this.shadowRoot.querySelector('.agent-run').disabled ||= run?.status === 'running';
+        this.shadowRoot.querySelector('.agent-stop').disabled = run?.status !== 'running';
+        this.shadowRoot.querySelector('.agent-run').onclick = () => { savePrompts(); saveAgent(); this.emit('task-agent-run'); };
+        this.shadowRoot.querySelector('.agent-stop').onclick = () => this.emit('task-agent-cancel');
+        this.shadowRoot.querySelector('.agent-open-tools').onclick = async () => {
+            openAgentToolbench(window.taskimatic.agentTools);
+        };
         this.shadowRoot.querySelectorAll('[data-editor-tab]').forEach(tab => {
             tab.addEventListener('click', () => this.selectEditorTab(tab.dataset.editorTab, true));
             tab.addEventListener('keydown', event => {

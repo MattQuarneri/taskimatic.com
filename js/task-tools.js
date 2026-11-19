@@ -10,14 +10,14 @@ const boolean = { type: 'boolean' };
 const association = object({ type: id, value: id, file: object({ id, name: string, mime: string, size: { type: 'number', minimum: 0 } }, ['id']) }, ['type', 'value']);
 const associations = { type: 'array', items: association };
 const fields = {
-    Task: { text: id, notes: string, prompts: string, estimatedMinutes: { enum: [10, 30, 60, 90, null] }, agentId: link, planId: link, status: { enum: ['open', 'done'] }, today: boolean, tabled: boolean, associations },
+    Task: { text: id, notes: string, prompts: string, agentContext: string, agentTools: { type: 'array', items: id }, agentCriteria: string, agentRun: object({ id, parentTaskId: link, depth: { type: 'integer', minimum: 0 }, status: { enum: ['running', 'completed', 'failed', 'cancelled', 'interrupted', 'review'] }, startedAt: string, endedAt: link, result: string, error: string }, ['id', 'status']), estimatedMinutes: { enum: [10, 30, 60, 90, null] }, agentId: link, planId: link, status: { enum: ['open', 'done'] }, today: boolean, tabled: boolean, associations },
     Plan: { text: id, myThinking: string, aiThinking: string, goalId: link, wantId: link, associations },
     Goal: { text: id, successCriteria: string, targetDate: { type: ['string', 'null'], pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, achieved: boolean, notes: string, wantId: link, associations },
     Want: { text: id, notes: string, associations }
 };
 
 // Validate the schema subset used by this registry, before any workspace action runs.
-function validate(schema, value, path = 'arguments') {
+export function validate(schema, value, path = 'arguments') {
     if (schema.enum && !schema.enum.includes(value)) throw new TypeError(`${path} must be one of ${JSON.stringify(schema.enum)}`);
     if (schema.type) {
         const types = Array.isArray(schema.type) ? schema.type : [schema.type];
@@ -39,6 +39,9 @@ function validate(schema, value, path = 'arguments') {
 
 export function createTaskToolRegistry(getWorkspace) {
     const entries = new Map();
+    const extensions = new Set();
+    const listeners = new Set();
+    const changed = () => listeners.forEach(fn => fn());
     const register = (name, description, parameters, execute, readOnly = false) => {
         if (entries.has(name)) throw new Error(`Tool already registered: ${name}`);
         const definition = { name, description, parameters, annotations: { readOnly, destructive: name.startsWith('delete') || name === 'importData' } };
@@ -80,7 +83,19 @@ export function createTaskToolRegistry(getWorkspace) {
             if (!definition || !/^[A-Za-z][A-Za-z0-9_]*$/.test(definition.name) || typeof definition.description !== 'string' || definition.parameters?.type !== 'object' || typeof execute !== 'function') throw new TypeError('Expected a tool name, description, object parameters schema, and execute function');
             const copy = cloneValue(definition);
             register(copy.name, copy.description, copy.parameters, (_workspace, args) => execute(args), copy.annotations?.readOnly === true);
+            extensions.add(copy.name); changed();
         },
+        upsert(definition, execute) {
+            if (entries.has(definition.name) && !extensions.has(definition.name)) throw new Error(`Tool name is reserved: ${definition.name}`);
+            const previous = entries.get(definition.name);
+            if (previous) entries.delete(definition.name);
+            try { registry.register(definition, execute); } catch (error) { if (previous) entries.set(definition.name, previous); throw error; }
+        },
+        unregister(name) {
+            if (!extensions.has(name)) throw new Error(`Tool name is reserved: ${name}`);
+            entries.delete(name); extensions.delete(name); changed();
+        },
+        subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
         list: () => cloneValue([...entries.values()].map(entry => entry.definition)),
         async call(name, args = {}, context = {}) {
             const entry = entries.get(name);

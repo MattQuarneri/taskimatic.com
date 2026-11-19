@@ -1,3 +1,5 @@
+import { AgentToolbench } from './agent-toolbench.js';
+import { AgentRuns, registerAgentTools } from './agent-runs.js';
 import { APP_VERSION, cloneValue } from './task-model.js';
 import { analyticsFor } from './task-analytics.js';
 import { WORKSPACE_COLLECTIONS } from './task-planning-model.js';
@@ -58,7 +60,11 @@ export function installTaskimaticAPI() {
 
     const tools = createTaskToolRegistry(getWorkspace);
     const prompts = createGuidanceAPI(tools, (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail })));
+    const agentTools = new AgentToolbench(tools, () => window.taskimatic);
+    const agentRuns = new AgentRuns(new Proxy({}, { get: (_target, key) => window.taskimatic[key] }));
     window.taskimatic = Object.freeze({
+        agentTools,
+        agentRuns,
         tools,
         prompts,
         getCapabilities: () => tools.call('getCapabilities'),
@@ -98,4 +104,11 @@ export function installTaskimaticAPI() {
         importData: async (input, options = {}) => (await getWorkspace()).importData(input, options),
         downloadApp: async () => (await getWorkspace()).downloadApp()
     });
+    registerAgentTools(window.taskimatic, agentTools, agentRuns);
+    let reconciliation = Promise.resolve();
+    const reconcile = () => { reconciliation = reconciliation.then(() => agentRuns.reconcile()).catch(error => console.warn('Agent run recovery:', error)); };
+    if (typeof document !== 'undefined') {
+        getWorkspace().then(reconcile).catch(() => {});
+        document.addEventListener('taskimatic:change', reconcile);
+    }
 }

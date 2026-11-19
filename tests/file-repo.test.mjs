@@ -99,7 +99,7 @@ test('ZIP parser reads a DEFLATE archive produced by Python zipfile', async () =
 function workspaceFor(repo, downloads = []) {
     const source = fs.readFileSync(new URL('../webcomp/task-workspace.js', import.meta.url), 'utf8');
     const Workspace = vm.runInNewContext(source.slice(source.indexOf('class TaskWorkspace'), source.indexOf('export {')) + '\nTaskWorkspace', {
-        HTMLElement: class {}, Blob, Uint8Array, fileRepo: repo, createZip, readZip,
+        HTMLElement: class {}, Blob, Uint8Array, fileRepo: repo, createZip, readZip, setTimeout, clearTimeout,
         WORKSPACE_COLLECTIONS, normalizeWorkspaceSnapshot, validateWorkspaceLinks, normalizeTask,
         invalidateDurationCache, t,
         navigator: {storage: repo.storage}, downloadBlob: (blob, name) => downloads.push({blob, name})
@@ -160,7 +160,7 @@ test('combined import rejects invalid records or damaged attachments before chan
     assert.deepEqual(await restoredRepo.list(), []);
 });
 
-test('transfer choice defaults to JSON, skips empty repositories and leaves ZIP restore available', async () => {
+test('import picker accepts JSON and ZIP with an empty or populated repository; export offers a format choice', async () => {
     const repo = new FileRepo(storage());
     const workspace = workspaceFor(repo);
     const input = {click() { this.clicked = true; }};
@@ -172,15 +172,36 @@ test('transfer choice defaults to JSON, skips empty repositories and leaves ZIP 
     await workspace.requestDataTransfer('import');
     assert.equal(dialog.open, undefined);
     assert.equal(input.clicked, true);
-    assert.match(input.accept, /\.json/);
-    assert.match(input.accept, /\.zip/);
+    assert.equal(input.accept, '.json,application/json,.zip,application/zip');
+    input.clicked = false;
     await repo.put(sample('note.md', 'hello'));
     await workspace.requestDataTransfer('import');
+    assert.equal(dialog.open, undefined);
+    assert.equal(input.clicked, true);
+    assert.equal(input.accept, '.json,application/json,.zip,application/zip');
+    await workspace.requestDataTransfer('export');
     assert.equal(dialog.open, true);
+    assert.equal(workspace.dataTransferAction, 'export');
     assert.equal(checkbox.checked, false);
+    assert.equal(checkbox.disabled, false);
     assert.equal(hint.textContent, 'a JSON data file will be used');
-    workspace.performDataTransfer('import', true);
-    assert.equal(input.accept, '.zip,application/zip');
-    workspace.performDataTransfer('import', false);
-    assert.equal(input.accept, '.json,application/json');
+});
+
+test('JSON file import restores workspace records without repository files', async () => {
+    const repo = new FileRepo(storage());
+    const workspace = workspaceFor(repo);
+    await workspace.importDataFile(new Blob([JSON.stringify({tasks: [{id: 'json-task', text: 'From JSON'}]})]));
+    assert.equal(workspace.tasks[0].id, 'json-task');
+    assert.deepEqual(await repo.list(), []);
+});
+
+test('unreadable cloud files time out before any import and a local retry succeeds', async () => {
+    const workspace = workspaceFor(new FileRepo(storage()));
+    let finishRead;
+    const pending = new Promise(resolve => { finishRead = resolve; });
+    await assert.rejects(workspace.readImportFile({arrayBuffer: () => pending}, 5), /download it fully in Finder/);
+    finishRead(await new Blob(['{"tasks":[{"id":"late","text":"Late read"}]}']).arrayBuffer());
+    assert.equal(workspace.saved, undefined);
+    await workspace.importDataFile(new Blob(['{"tasks":[{"id":"retry","text":"Local retry"}]}']));
+    assert.deepEqual(Array.from(workspace.tasks, task => task.id), ['retry']);
 });

@@ -1,0 +1,46 @@
+<!doctype html><meta charset="utf-8"><title>Agent Toolbench browser tests</title>
+<h1>Agent Toolbench browser tests</h1><pre id="results">Running…</pre>
+<script type="module">
+import { AgentToolbench } from '../js/agent-toolbench.js';
+import { createTaskToolRegistry } from '../js/task-tools.js';
+const output = document.querySelector('#results');
+const databaseName = `taskimatic-agent-tools-test-${crypto.randomUUID()}`;
+const isolatedDatabase = { open: (_name, version) => indexedDB.open(databaseName, version) };
+const assert = (condition, message) => { if (!condition) throw new Error(message); };
+const lines = [];
+let bench;
+try {
+    const registry = createTaskToolRegistry(async () => ({}));
+    bench = new AgentToolbench(registry, () => ({ greeting: 'hello' }), isolatedDatabase);
+    await bench.ready;
+    assert(bench.list().length === 3, 'Three stubs seeded'); lines.push('PASS: seeded disk and script mocks');
+    const mock = await registry.call('readDiskFile', { path: '/mock.txt' });
+    assert(mock.mock && !mock.implemented, 'Mock is explicit'); lines.push('PASS: registered mocks return explicit non-execution results');
+    let rejected = false;
+    try { await registry.call('writeDiskFile', { path: '/mock.txt' }); } catch { rejected = true; }
+    assert(rejected, 'Required content rejected'); lines.push('PASS: arguments validated before execution');
+    await bench.save({ toolName: 'greet', toolDescription: 'Greet', toolSignature: { type: 'object', properties: {} }, toolCode: 'async (args, api) => ({ greeting: api.greeting })' });
+    assert((await registry.call('greet')).greeting === 'hello', 'Saved code callable'); lines.push('PASS: saved JavaScript calls the provided API');
+    const exported = bench.exportJavaScript();
+    await bench.remove('greet');
+    await bench.importJavaScript(exported);
+    assert((await registry.call('greet')).greeting === 'hello', 'Import restored code'); lines.push('PASS: JavaScript export/import restores tools');
+    await bench.remove('runScript');
+    bench.db.close();
+    const restoredRegistry = createTaskToolRegistry(async () => ({}));
+    bench = new AgentToolbench(restoredRegistry, () => ({ greeting: 'restored' }), isolatedDatabase);
+    await bench.ready;
+    assert((await restoredRegistry.call('greet')).greeting === 'restored', 'Persistent code reloaded');
+    assert(!bench.list().some(row => row.toolName === 'runScript'), 'Deleted stub stays deleted'); lines.push('PASS: IndexedDB reload preserves edits and intentional deletion');
+    // An import stores this source without evaluating the expression.
+    await bench.save({ toolName: 'noExecute', toolDescription: 'Do not execute on save', toolSignature: { type: 'object', properties: {} }, toolCode: '(() => { throw Error("must not run on import"); })()' });
+    lines.push('PASS: saving source never evaluates it');
+    let reserved = false;
+    try { await bench.save({ ...bench.list()[0], toolName: 'updateTask' }); } catch { reserved = true; }
+    assert(reserved, 'Built-ins protected'); lines.push('PASS: built-in tools cannot be replaced');
+    await bench.importJavaScript('export default async (args) => ({ value: args.value })', 'echo.js');
+    assert((await restoredRegistry.call('echo', { value: 42 })).value === 42, 'Single JavaScript function imported'); lines.push('PASS: standalone JavaScript file import');
+    output.textContent = `${lines.join('\n')}\n\n9 / 9 passed`;
+} catch (error) { output.textContent = `${lines.join('\n')}\nFAIL: ${error.stack}`; }
+finally { bench?.db?.close(); indexedDB.deleteDatabase(databaseName); }
+</script>

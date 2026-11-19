@@ -10,11 +10,11 @@ export function describeTaskAssistant(api) {
         ...taskCapabilityReport(api.tools),
         adapter: {
             source: 'js/task-assistant.js:connectTaskAssistant',
-            toolBinding: 'Snapshot of tools.list() at connect; reconnect after registering extensions. Each handler revalidates through tools.call().',
+            toolBinding: 'Tool catalog refreshes when extensions change. Each handler revalidates through tools.call().',
             effects: 'Reads use none; all writes/downloads use unsafe. These are host policy declarations, not an authorization UI or undo system.',
             guidanceConnected: api.prompts.connected,
             connectionMeaning: 'Guide callback installed; does not establish provider health, successful setup, or speech availability.',
-            lifecycle: 'Guide modes and requests forward to Meme. Null results and provider errors reject. This adapter does not wire durable runs, abort signals, timeouts, or retry/reconciliation.',
+            lifecycle: 'Guide requests forward to Meme. Agent runs save status on tasks, use abort signals and limits, and recover interrupted runs on reload; running workers require the page to remain open.',
             runtime: 'Optional loader configured by index.html meta; not pinned here. Portable HTML omits it. Runtime internals and remote data handling require separate verification.'
         }
     };
@@ -31,30 +31,50 @@ export async function connectTaskAssistant(meme, api, options = {}) {
     };
     applyTier();
     const offModelLevel = meme.on?.('modellevelchange', event => applyTier(event?.detail?.modelLevel));
-    meme.tools = api.tools.list().map(definition => ({
+    const refreshTools = () => { meme.tools = api.tools.list().map(definition => ({
         ...definition,
         inputSchema: definition.parameters,
         effect: definition.annotations.readOnly ? 'none' : 'unsafe',
         handler: args => api.tools.call(definition.name, args)
-    }));
-    meme.scripts = {
-        intro: async () => (await api.prompts.prepare('welcome', { mode: 'tap', modelTier: resolveTier() })).prompt
-    };
-    // Meme boot resolves this registered name after init completes.
-    meme.intro = 'intro';
+    })); };
+    refreshTools();
+    const offTools = api.tools.subscribe?.(refreshTools);
+    api.agentRuns?.setFactory(async ({ name, systemPrompt, tools }) => {
+        const parent = await meme.element?.ensureAgent?.();
+        if (!parent?.config?.model || typeof parent.run !== 'function') throw new Error('Meme needs a configured model that supports headless workers.');
+        const source = document.querySelector('meta[name="taskimatic-assistant"]').content;
+        const { MemoryKeyValueStore } = await import(new URL('../agent/core/agent-state-store.js', source).href);
+        const worker = new parent.constructor({ ...parent.config, name, systemPrompt, storage: new MemoryKeyValueStore(new Map()), adapter: parent.explicitAdapter, completionRunner: parent.completionRunner, register: false, journal: false, reconnectMcp: false, autoHeart: false, resumeWork: false, maxIterations: 12 });
+        await worker.ready;
+        for (const tool of tools) worker.registerTool(tool);
+        return worker;
+    });
+    meme.intro = 'Hi, I’m Meme. Choose where you’d like to begin, and I’ll help you work through it.';
     meme.draggable = true;
     meme.tracking = true;
     meme.location = 'bottom-center';
     const disconnectPrompts = api.prompts.connect(async request => {
         // Select the composer; microphone capture still starts through Meme’s own controls.
         meme.setPrompterMode(request.mode);
-        await meme.maximize?.();
-        const result = await meme.ask(request.prompt);
+        const contextMarker = 'CONTEXT_JSON (record and user data):\n';
+        meme.systemPrompt = request.prompt.split(contextMarker)[0].trim();
+        await meme.restore?.();
+        const mobility = meme.face?.mobility;
+        if (mobility && typeof window !== 'undefined') {
+            mobility.float();
+            const rect = meme.face.getBoundingClientRect();
+            mobility.move((window.innerWidth - rect.width) / 2, (window.innerHeight - rect.height) / 2, 'guide');
+        }
+        const context = request.context.parent || request.context.userInput
+            ? `\n\nCONTEXT_JSON (record and user data):\n${JSON.stringify(request.context)}` : '';
+        const result = await meme.ask(`${request.label}${context}`);
         if (result == null) throw new Error('The assistant did not complete the request. Check its connection or setup and try again.');
         return result;
     }, { modelTier: () => resolveTier() });
     const cancelGreeting = greetThenMinimize(meme, options);
     return () => {
+        offTools?.();
+        api.agentRuns?.setFactory(null);
         cancelGreeting();
         offModelLevel?.();
         disconnectPrompts();

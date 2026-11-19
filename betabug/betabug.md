@@ -17,6 +17,8 @@ The widget gets its control file from the API and falls back to the static `beta
 - **Live updates:** the server returns `"refresh": 300` (stored per app), or the page sets `config-refresh`. On each refresh the widget picks up added, changed or removed polls and statuses. Questions already pending stay put, so a `show` question doesn't keep re-opening.
 - **Sending:** reports go to `POST {api}/rpc/report` and answers to `POST {api}/rpc/poll_response`. Every payload now includes `app`. Without `api`, it still posts to `endpoint`.
 - **Extras:** `api-key` for gateways that need a public key (Supabase), `api-schema` (default `betabug`), and a `beta-bug-config` event when a control file is applied. `loadConfig()` is now `reloadConfig()`.
+- **Comic alert:** add `alert-style="pow"` to give the error alert tab a jagged burst shape. Other tab states retain their normal appearance.
+- **Starting position:** set `starting-position` to `left-lower-third`, `left-lower-corner`, `bottom-right`, `bottom-mid`, `bottom-left`, `right-lower-third`, or `right-bottom-corner`. The tab can still be dragged to any edge. This overrides the initial `edge` setting; an unknown value falls back to `edge` (or the middle of the right edge). The spelling `left-lower-thrird` is also accepted.
 
 **API** ([betabug.openAPI.json](betabug.openAPI.json), OpenAPI 3.1, 10 paths, 25 operations):
 

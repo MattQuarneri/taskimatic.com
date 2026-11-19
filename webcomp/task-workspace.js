@@ -1,3 +1,4 @@
+import { openAgentToolbench } from './agent-toolbench.js';
 import { APP_VERSION, TIMER_ACTORS, cloneValue, uid, nowISO, cleanString, canonicalType, setText, durationCache, currentDay, invalidateDurationCache, completedDurationsTodayForTask, normalizeTask, parseQuickTask, durationForTask, durationTodayForTask, formatDuration, formatProtectTime, colorFor } from '../js/task-model.js';
 import { WorkspaceLiveModel } from '../js/workspace-live-model.js';
 import { TaskRepository } from '../js/task-repository.js';
@@ -288,7 +289,7 @@ class TaskWorkspace extends HTMLElement {
                         <button slot="before-button" class="import-action" type="button">${escapeHTML(t('ui.text.importData'))}</button>
                         <button slot="action" data-backup-action class="export-action" type="button">${escapeHTML(t('ui.text.exportData'))}</button>
                     </backup-tracker>
-                    <input class="import-input" type="file" accept="application/json,.json" hidden>
+                    <input class="import-input" type="file" accept=".json,application/json,.zip,application/zip" hidden>
                     <dialog class="data-transfer-dialog" aria-labelledby="data-transfer-title">
                         <h2 id="data-transfer-title"></h2>
                         <label><input class="include-associated-files" type="checkbox" aria-describedby="data-transfer-hint"> ${escapeHTML(t('ui.text.includeAssociatedFiles'))}</label>
@@ -317,6 +318,7 @@ class TaskWorkspace extends HTMLElement {
                             </svg>
                         </button>
                         <div class="settings-dropdown" hidden>
+                            <div class="settings-row"><button class="agent-tools-action" type="button">Agent Tools</button></div>
                             <details class="settings-row"><summary>Sync All</summary><task-sync-controls></task-sync-controls></details>
                             <div class="settings-row">
                                 <label class="settings-label" for="settings-language-picker">${escapeHTML(t('ui.text.language'))}</label>
@@ -563,6 +565,9 @@ class TaskWorkspace extends HTMLElement {
             this.querySelectorAll('task-item').forEach(item => { if (item.dataset.taskId === id) item.editorTab = tab; });
         });
         this.addEventListener('task-estimate-change', event => this.tools.call('updateTask', { id: event.detail.id, patch: { estimatedMinutes: event.detail.estimatedMinutes } }, { quiet: true, source: event.target }));
+        this.addEventListener('task-agent-config-change', event => this.tools.call('updateTask', { id: event.detail.id, patch: event.detail.patch }, { quiet: true, source: event.target }).catch(error => this.toast(error.message)));
+        this.addEventListener('task-agent-run', event => window.taskimatic.tools.call('createSubagent', { taskId: event.detail.id }).catch(error => this.toast(error.message)));
+        this.addEventListener('task-agent-cancel', event => window.taskimatic.tools.call('cancelSubagent', { taskId: event.detail.id }).catch(error => this.toast(error.message)));
         this.addEventListener('task-prompts-change', event => this.tools.call('updateTask', { id: event.detail.id, patch: { prompts: event.detail.prompts } }, { quiet: true, source: event.target }));
         this.addEventListener('task-agent-change', event => this.tools.call('updateTask', { id: event.detail.id, patch: { agentId: event.detail.agentId } }));
         this.addEventListener('task-agent-create', async event => {
@@ -1273,6 +1278,9 @@ class TaskWorkspace extends HTMLElement {
     }
 
     bindSettingsEvents() {
+        this.querySelector('.agent-tools-action')?.addEventListener('click', async () => {
+            openAgentToolbench(window.taskimatic.agentTools);
+        });
         const container = this.querySelector('.settings-menu-container');
         const settingsBtn = this.querySelector('.settings-button');
         const dropdown = this.querySelector('.settings-dropdown');
@@ -1542,6 +1550,7 @@ class TaskWorkspace extends HTMLElement {
                 await this.importDataFile(file);
                 this.toast(t('ui.text.importedTasksFromValue0', { value0: file.name }));
             } catch (error) {
+                console.error('Taskimatic import failed.', error);
                 this.toast(t('ui.text.importFailedValue0', { value0: error.message }));
             } finally { event.target.value = ''; }
         });
@@ -2555,6 +2564,7 @@ class TaskWorkspace extends HTMLElement {
             }
             updated.estimatedMinutes = estimate;
         }
+        for (const key of ['agentContext', 'agentTools', 'agentCriteria', 'agentRun']) if (key in patch) updated[key] = normalizeTask({ ...updated, [key]: patch[key] })[key];
         if ('prompts' in patch) updated.prompts = String(patch.prompts ?? '').slice(0, 50000);
         if ('notes' in patch) updated.notes = cleanString(patch.notes, 10000);
         if ('status' in patch) {
@@ -2734,25 +2744,23 @@ class TaskWorkspace extends HTMLElement {
     async requestDataTransfer(action) {
         try {
             await this.ready;
-            // JSON remains usable in browsers without OPFS support.
-            const files = globalThis.navigator?.storage?.getDirectory ? await fileRepo.list() : [];
-            if (!files.length) return this.performDataTransfer(action, false, true);
+            if (action === 'import') return this.performDataTransfer(action);
             const dialog = this.querySelector('.data-transfer-dialog');
             if (dialog.open) return;
             this.dataTransferAction = action;
             dialog.querySelector('#data-transfer-title').textContent = t(action === 'import' ? 'ui.text.importData' : 'ui.text.exportData');
             dialog.querySelector('.include-associated-files').checked = false;
+            // JSON remains usable in browsers without OPFS support.
+            dialog.querySelector('.include-associated-files').disabled = !globalThis.navigator?.storage?.getDirectory;
             dialog.querySelector('.data-transfer-hint').textContent = t('ui.text.jsonDataFileHint');
             dialog.showModal();
         } catch (error) { this.toast(t('ui.text.dataTransferFailed', {action, error: error.message})); }
     }
 
-    performDataTransfer(action, includeFiles, emptyRepo = false) {
+    performDataTransfer(action, includeFiles) {
         if (action === 'import') {
             const input = this.querySelector('.import-input');
-            // A fresh browser must still be able to restore an existing ZIP backup.
-            input.accept = includeFiles ? '.zip,application/zip' : emptyRepo
-                ? '.json,application/json,.zip,application/zip' : '.json,application/json';
+            input.accept = '.json,application/json,.zip,application/zip';
             input.click();
         } else {
             Promise.resolve(this.downloadData(includeFiles)).catch(error => this.toast(t('ui.text.dataTransferFailed', {action: 'export', error: error.message})));
@@ -2772,7 +2780,23 @@ class TaskWorkspace extends HTMLElement {
         return snapshot;
     }
 
+    async readImportFile(file, timeoutMs = 30000) {
+        let timer;
+        try {
+            // Cloud-backed files can leave browser reads pending indefinitely.
+            // Finish reading before starting any changes to the workspace.
+            const bytes = await Promise.race([
+                file.arrayBuffer(),
+                new Promise((resolve, reject) => {
+                    timer = setTimeout(() => reject(new Error('The browser could not read the selected file. If it is stored in iCloud Drive or another cloud folder, download it fully in Finder or copy it to a local folder, then try importing again.')), timeoutMs);
+                })
+            ]);
+            return new Blob([bytes]);
+        } finally { clearTimeout(timer); }
+    }
+
     async importDataFile(file) {
+        file = await this.readImportFile(file);
         // Inspect the signature as file-picker filters are only a browser hint.
         const signature = new Uint8Array(await file.slice(0, 4).arrayBuffer());
         if (signature[0] !== 0x50 || signature[1] !== 0x4b) return this.importData(await file.text(), { strategy: 'merge' });

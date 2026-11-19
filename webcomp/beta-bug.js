@@ -36,6 +36,12 @@
  *             (default "/bugreport"). Payloads carry `kind: "report"` or `kind: "poll"`.
  *   mock      If present, payloads are logged to the console instead of POSTed.
  *   edge      Initial edge: right (default) | left | top | bottom.
+ *   starting-position
+ *             left-lower-third | left-lower-corner | bottom-right | bottom-mid |
+ *             bottom-left | right-lower-third | right-bottom-corner. Overrides `edge`.
+ *             The spelling left-lower-thrird is also accepted.
+ *   alert-style
+ *             Set to "pow" for a jagged comic-book error alert tab.
  *   hide-until-needed
  *             If present, the tab stays hidden until it has something to say: a captured error,
  *             a pending poll question, an active status, or the popover being opened
@@ -107,6 +113,15 @@
 const MAX_ERRORS = 20;
 const MAX_EVENTS = 50;
 const EDGES = ['right', 'left', 'top', 'bottom'];
+const STARTING_POSITIONS = {
+    'left-lower-third': ['left', 2 / 3],
+    'left-lower-corner': ['left', 1],
+    'bottom-right': ['bottom', 1],
+    'bottom-mid': ['bottom', 0.5],
+    'bottom-left': ['bottom', 0],
+    'right-lower-third': ['right', 2 / 3],
+    'right-lower-corner': ['right', 1],
+};
 const FREE_TEXT = '{free_text}';
 const ANIMATIONS = ['flap', 'wave', 'heartbeat', 'none'];
 const BUBBLE_MS = 8000;
@@ -282,8 +297,11 @@ class BetaBug extends HTMLElement {
         document.addEventListener('keydown', this.onKeyDown);
         document.addEventListener('beta-bug-trigger', this.onTriggerEvent);
 
-        const edge = EDGES.includes(this.getAttribute('edge')) ? this.getAttribute('edge') : 'right';
-        setTimeout(() => this.snapToEdge(edge, BetaBug.edgeLength(edge) / 2), 0);
+        const fallbackEdge = EDGES.includes(this.getAttribute('edge')) ? this.getAttribute('edge') : 'right';
+        const position = this.getAttribute('starting-position');
+        const [edge, ratio] = Object.prototype.hasOwnProperty.call(STARTING_POSITIONS, position)
+            ? STARTING_POSITIONS[position] : [fallbackEdge, 0.5];
+        setTimeout(() => this.snapToEdge(edge, BetaBug.edgeLength(edge) * ratio), 0);
 
         if (this.hasAttribute('api') || this.hasAttribute('config')) this.reloadConfig();
         else if (this.pollRules) this.checkUrl();
@@ -750,6 +768,17 @@ class BetaBug extends HTMLElement {
                 #widget[data-edge="left"] #tab svg { transform: rotate(90deg); }
                 #widget[data-edge="top"] #tab { border-radius: 0 0 8px 8px; }
                 #widget[data-edge="bottom"] #tab { border-radius: 8px 8px 0 0; }
+
+                /* Optional comic burst, only while an error alert is active. */
+                :host([alert-style="pow"]) #widget.alert #tab {
+                    border-radius: 0;
+                    padding: 1rem 1.15rem;
+                    clip-path: polygon(0% 40%, 10% 33%, 3% 20%, 20% 22%, 23% 5%, 36% 15%, 45% 0%, 53% 13%, 67% 3%, 72% 19%, 89% 13%, 87% 30%, 100% 39%, 91% 50%, 100% 62%, 87% 70%, 91% 86%, 73% 82%, 67% 98%, 54% 87%, 44% 100%, 35% 86%, 21% 96%, 19% 79%, 3% 83%, 10% 67%, 0% 60%, 8% 50%);
+                }
+                :host([alert-style="pow"]) #widget.alert #tab:focus-visible {
+                    box-shadow: inset 0 0 0 5px #1f2937;
+                    animation: none;
+                }
 
                 /* ----- Popover ----- */
                 #popover {

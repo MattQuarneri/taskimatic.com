@@ -40,9 +40,8 @@ test('assistant adapts the real tool catalog and shares maintained instructions,
     await assert.rejects(meme.tools.find(tool => tool.name === 'createWant').handler({ input: { typo: true } }));
     for (const step of PROCESS_STEPS) assert.equal(meme.taptree[step.label].prompt, step.prompt);
     assert.doesNotMatch(JSON.stringify(meme.taptree), /saveWant|getGoals|saveSubTasks/);
-    assert.equal(meme.intro, 'intro');
-    const intro = await meme.scripts[meme.intro]();
-    assert.ok(intro.includes('Welcome the user to Taskimatic'));
+    assert.match(meme.intro, /Hi, I’m Meme/);
+    assert.doesNotMatch(meme.intro, /SAVING AND TOOL USE/);
     assert.ok(meme.systemPrompt.includes('SAVING AND TOOL USE'));
 });
 
@@ -57,17 +56,16 @@ test('assistant adapts systemPrompt, Tap tree, intro, and Guide requests to Meme
     const disconnect = await connectTaskAssistant(meme, api);
     assert.ok(meme.systemPrompt.includes("Taskimatic's planning helper"));
     assert.ok(!meme.systemPrompt.includes('SAVING AND TOOL USE'));
-    const simpleIntro = await meme.scripts[meme.intro]();
-    assert.ok(simpleIntro.includes('Briefly introduce Taskimatic'));
+    assert.match(meme.intro, /Hi, I’m Meme/);
     await api.prompts.start('clarify-want', { mode: 'tap', userInput: 'More calm' });
-    assert.ok(meme.requests.at(-1).prompt.includes("Taskimatic's planning helper"));
+    assert.ok(meme.requests.at(-1).prompt.startsWith("Let's clarify a want"));
+    assert.ok(meme.systemPrompt.includes("Taskimatic's planning helper"));
 
     meme.modelLevel = 'supersmart';
     listeners.get('modellevelchange')?.({ detail: { modelLevel: 'supersmart' } });
     assert.ok(meme.systemPrompt.includes('STRATEGY / REVIEW MODE'));
     for (const step of PROCESS_STEPS) assert.equal(meme.taptree[step.label].prompt, step.prompt);
-    const superIntro = await meme.scripts[meme.intro]();
-    assert.ok(superIntro.includes('STRATEGY / REVIEW MODE'));
+    assert.doesNotMatch(meme.intro, /STRATEGY \/ REVIEW MODE/);
 
     disconnect();
     assert.equal(listeners.has('modellevelchange'), false);
@@ -81,7 +79,10 @@ test('Guide forwards each input mode and prepared context; errors and cancelled 
         const options = { mode, userInput: 'My draft' };
         const prepared = await api.prompts.prepare('clarify-want', options);
         await api.prompts.start('clarify-want', options);
-        assert.deepEqual(meme.requests.at(-1), { prompt: prepared.prompt, mode });
+        assert.equal(meme.requests.at(-1).mode, mode);
+        assert.ok(meme.requests.at(-1).prompt.startsWith(prepared.label));
+        assert.ok(meme.requests.at(-1).prompt.includes('My draft'));
+        assert.equal(meme.systemPrompt, prepared.prompt.split('CONTEXT_JSON (record and user data):\n')[0].trim());
     }
     meme.ask = async () => { throw Error('provider failed'); };
     await assert.rejects(api.prompts.start('welcome'), /provider failed/);
@@ -89,6 +90,25 @@ test('Guide forwards each input mode and prepared context; errors and cancelled 
     await assert.rejects(api.prompts.start('welcome'), /did not complete/);
     disconnect();
     assert.equal(api.prompts.connected, false);
+});
+
+test('Guide restores Meme at the center and keeps guidance out of the visible opening turn', async () => {
+    const { api, meme } = fixture();
+    const previousWindow = globalThis.window;
+    const moves = [];
+    let restored = 0;
+    globalThis.window = { innerWidth: 1000, innerHeight: 800 };
+    meme.restore = async () => { restored++; };
+    meme.face = { getBoundingClientRect: () => ({ width: 100, height: 100 }), mobility: { float() {}, move(...args) { moves.push(args); } } };
+    try {
+        const disconnect = await connectTaskAssistant(meme, api);
+        await api.prompts.start('clarify-want', { mode: 'tap' });
+        assert.equal(restored, 1);
+        assert.deepEqual(moves, [[450, 350, 'guide']]);
+        assert.equal(meme.requests.at(-1).prompt, "Let's clarify a want");
+        assert.ok(meme.systemPrompt.includes('PLANNING MODEL'));
+        disconnect();
+    } finally { globalThis.window = previousWindow; }
 });
 
 test('entry JSON-LD parses and assistant initializer is installed before its external loader is appended', async () => {

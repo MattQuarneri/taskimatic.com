@@ -132,8 +132,8 @@
          With the Betabug API (betabug.openAPI.json / betabug.sql), add e.g.
            api="https://api.example.com/betabug" app="default"
          and it fetches its control file from the API, falling back to config="./betabug.json". -->
-    <beta-bug mock config="./betabug.json"></beta-bug>
-    <script src="./webcomp/beta-bug.js"></script>
+    <beta-bug api="https://api.example.com/betabug" app="default" alert-style="pow" mock config="./betabug.json"></beta-bug>
+    <script src="../webcomp/beta-bug.js"></script>
 
     <script>
         /**
