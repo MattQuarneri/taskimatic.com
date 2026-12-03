@@ -49,7 +49,7 @@ test('connector keeps one calendar in its target before and after provider conne
         connector._providers = { google: {auth: {isAuthenticated: async () => true}, calendar: {getEvents: async () => []}} };
         await connector.refreshStatus();
         assert.equal(target.children[0], calendar);
-        assert.deepEqual(calendar.provider.sources, ['google']);
+        assert.deepEqual(calendar.provider.sources, ['google', 'local']);
         connector.renderTarget = second;
         assert.equal(target.children.length, 0);
         assert.equal(second.children[0], calendar);
@@ -69,11 +69,11 @@ test('visibility toggles only the selected connected calendar source', async () 
     connector._providers = { google: source, microsoft: source, apple: null };
     await connector.refreshStatus();
     connector._toggleVisibility('google');
-    assert.deepEqual(connector._calendar.provider.sources, ['microsoft']);
+    assert.deepEqual(connector._calendar.provider.sources, ['microsoft', 'local']);
     connector._toggleVisibility('apple');
-    assert.deepEqual(connector._calendar.provider.sources, ['microsoft']);
+    assert.deepEqual(connector._calendar.provider.sources, ['microsoft', 'local']);
     connector._toggleVisibility('google');
-    assert.deepEqual(connector._calendar.provider.sources, ['google', 'microsoft']);
+    assert.deepEqual(connector._calendar.provider.sources, ['google', 'microsoft', 'local']);
 });
 
 test('unified calendar namespaces collisions and routes writes to the original source', async () => {

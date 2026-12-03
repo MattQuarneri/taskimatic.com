@@ -8,7 +8,8 @@
  * or use the element directly (importing this module defines <calendar-ui>).
  *
  * Data inputs:
- *   el.provider      editable calendar provider (getEvents/newEvent/updateEvent/deleteEvent/getColors)
+ *   el.provider      editable calendar provider (getEvents/newEvent/updateEvent/deleteEvent/getColors).
+ *                    With none set, events are stored in this browser via createLocalCalendarProvider().
  *   el.taskSchedule  { tasks, segments } from taskimatic's buildTodaySchedule(); click → 'calendar:task-open'
  *   el.localEvents   read-only items: [{ id, title, start, end, color?, source?, kind?, data? }];
  *                    click → 'calendar:item-open' with { item } (kind 'task' also fires 'calendar:task-open')
@@ -160,6 +161,73 @@ function layoutOverlappingSlots(timedEvents, isVisible = () => true) {
     return items;
 }
 
+// Browser-only calendar store so events can be created with no provider connected.
+const localCalendarProviders = new Map();
+
+function createLocalCalendarProvider({ storageKey = 'calendar-ui:local-events' } = {}) {
+    if (localCalendarProviders.has(storageKey)) return localCalendarProviders.get(storageKey);
+    let memory = [];
+    const read = () => {
+        try {
+            if (!globalThis.localStorage) return memory.slice();
+            const parsed = JSON.parse(globalThis.localStorage.getItem(storageKey) || '[]');
+            return Array.isArray(parsed) ? parsed : [];
+        } catch {
+            return memory;
+        }
+    };
+    const write = (events) => {
+        memory = events;
+        try { globalThis.localStorage?.setItem(storageKey, JSON.stringify(events)); } catch { /* storage full or blocked */ }
+    };
+    const toBoundary = (value) => {
+        if (value?.dateTime || value?.date) return value;
+        const text = String(value instanceof Date ? value.toISOString() : value);
+        return /^\d{4}-\d{2}-\d{2}$/.test(text) ? { date: text } : { dateTime: new Date(text).toISOString() };
+    };
+    const boundaryTime = (value) => new Date(value?.dateTime || `${value?.date}T00:00:00`).getTime();
+    const provider = {
+        isLocal: true,
+        async getEvents({ start, end } = {}) {
+            const from = start ? new Date(start).getTime() : -Infinity;
+            const to = end ? new Date(end).getTime() : Infinity;
+            return read()
+                .filter((event) => boundaryTime(event.start) < to && boundaryTime(event.end) > from)
+                .sort((a, b) => boundaryTime(a.start) - boundaryTime(b.start));
+        },
+        async newEvent({ start, end, ...fields } = {}) {
+            const startValue = toBoundary(start || new Date());
+            const endValue = end ? toBoundary(end)
+                : { dateTime: new Date(boundaryTime(startValue) + 60 * 60 * 1000).toISOString() };
+            const event = {
+                ...fields,
+                summary: fields.summary || '(Untitled)',
+                id: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+                start: startValue,
+                end: endValue
+            };
+            write([...read(), event]);
+            return event;
+        },
+        async updateEvent(id, patch = {}) {
+            const events = read();
+            const index = events.findIndex((event) => event.id === id);
+            if (index === -1) throw new Error('Local event not found.');
+            const next = { ...events[index], ...patch, id };
+            if (patch.start) next.start = toBoundary(patch.start);
+            if (patch.end) next.end = toBoundary(patch.end);
+            events[index] = next;
+            write(events);
+            return next;
+        },
+        async deleteEvent(id) {
+            write(read().filter((event) => event.id !== id));
+        }
+    };
+    localCalendarProviders.set(storageKey, provider);
+    return provider;
+}
+
 function defineCalendarUIElement() {
     if (typeof customElements === 'undefined' || customElements.get('calendar-ui')) return;
 
@@ -173,7 +241,7 @@ function defineCalendarUIElement() {
         constructor() {
             super();
             this.attachShadow({ mode: 'open' });
-            this._provider = null;
+            this._provider = createLocalCalendarProvider();
             this._sleepRange = '0:00-6:00';
             this._sleepSlots = { start: 0, end: 24 };
             this._slotOffsets = Array.from({ length: 97 }, (_, slot) => Math.max(0, slot - 24) * 18);
@@ -271,6 +339,21 @@ function defineCalendarUIElement() {
 
         _slotTop(slot) { return this._slotOffsets[Math.max(0, Math.min(96, slot))]; }
 
+        // Minute-precision mapping that skips hidden (sleep) slots.
+        _minuteTop(minute) {
+            const slot = Math.max(0, Math.min(96, Math.floor(minute / 15)));
+            const top = this._slotTop(slot);
+            return slot >= 96 ? top : top + (this._slotTop(slot + 1) - top) * ((minute - slot * 15) / 15);
+        }
+
+        _minuteAtY(y) {
+            const slot = this._slotAtY(y);
+            if (slot >= 96) return 24 * 60;
+            const top = this._slotTop(slot);
+            const span = this._slotTop(slot + 1) - top;
+            return slot * 15 + (span > 0 ? Math.max(0, Math.min(1, (y - top) / span)) * 15 : 0);
+        }
+
         _slotAtY(y) {
             for (let slot = 0; slot < 96; slot++) {
                 if (this._isVisibleSlot(slot) && y < this._slotTop(slot + 1)) return slot;
@@ -292,8 +375,9 @@ function defineCalendarUIElement() {
             });
         }
 
+        // With no provider, events are kept in this browser (localStorage).
         set provider(toolsObj) {
-            this._provider = toolsObj?.calendar ? toolsObj.calendar : toolsObj;
+            this._provider = (toolsObj?.calendar ? toolsObj.calendar : toolsObj) || createLocalCalendarProvider();
             if (this.isConnected) this.refresh();
         }
         get provider() { return this._provider; }
@@ -498,6 +582,12 @@ function defineCalendarUIElement() {
                     this._editingEventId = null;
                     await this._revealAndScrollToEvent(created);
                 } else {
+                    const pendingEnd = this._pendingEndFor(event);
+                    if (pendingEnd && new Date(pendingEnd).getTime() !== new Date(event.end?.dateTime).getTime()) {
+                        patch.start = new Date(event.start.dateTime).toISOString();
+                        patch.end = pendingEnd;
+                    }
+                    this._pendingEnd = null;
                     const updated = await this._provider.updateEvent(event.id, patch, this._calendarId);
                     const idx = this._events.findIndex((e) => e.id === event.id);
                     if (idx !== -1) this._events[idx] = { ...this._events[idx], ...updated };
@@ -629,7 +719,8 @@ function defineCalendarUIElement() {
 
                 moreBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
-                    this._openMoreDialog(event);
+                    const pendingEnd = this._pendingEndFor(event);
+                    this._openMoreDialog(pendingEnd ? { ...event, end: { ...event.end, dateTime: pendingEnd } } : event);
                 });
                 cancelBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -651,8 +742,18 @@ function defineCalendarUIElement() {
                 });
 
                 actions.append(saveBtn, moreBtn, cancelBtn);
-                form.append(input, colorSelect, actions);
-                box.appendChild(form);
+                const controlsRow = document.createElement('div');
+                controlsRow.className = 'gc-edit-row';
+                controlsRow.append(actions, colorSelect);
+                form.append(input);
+                const timeDetails = document.createElement('div');
+                timeDetails.className = 'gc-edit-time';
+                timeDetails.setAttribute('aria-live', 'polite');
+                const resizeHandle = document.createElement('div');
+                resizeHandle.className = 'gc-resize-handle';
+                form.append(timeDetails, controlsRow);
+                box.append(form, resizeHandle);
+                this._attachLengthResize(box, resizeHandle, event, timeDetails);
                 queueMicrotask(() => input.focus());
             } else {
                 const startStr = new Date(event.start.dateTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -660,9 +761,11 @@ function defineCalendarUIElement() {
                 const titleEl = document.createElement('span');
                 titleEl.className = 'gc-event-title';
                 titleEl.textContent = event.summary || '(Untitled)';
+                const minutes = Math.round((new Date(event.end?.dateTime || event.start.dateTime) - new Date(event.start.dateTime)) / 60000);
+                const whenStr = minutes > 0 ? `${startStr} (${minutes} m)` : startStr;
                 const timeEl = document.createElement('span');
                 timeEl.className = 'gc-event-time';
-                timeEl.textContent = event._source ? `${startStr} · ${event._source}` : startStr;
+                timeEl.textContent = event._source ? `${whenStr} · ${event._source}` : whenStr;
                 const resizeHandle = document.createElement('div');
                 resizeHandle.className = 'gc-resize-handle';
                 resizeHandle.title = 'Drag to resize (15 min increments)';
@@ -670,6 +773,80 @@ function defineCalendarUIElement() {
                 this._attachDragHandlers(box, resizeHandle, item);
             }
             return box;
+        }
+
+        // A length change made in the inline editor but not yet saved.
+        _pendingEndFor(event) {
+            return this._pendingEnd && !event._isDraft && this._pendingEnd.id === event.id ? this._pendingEnd.dateTime : null;
+        }
+
+        // Lengthen or shorten an event being edited inline (new or existing) in 5-minute steps. The box never
+        // renders smaller than its editor, but the duration keeps tracking the pointer down to 5 minutes.
+        // Existing events are left untouched until Save; drafts carry the new end directly.
+        _attachLengthResize(box, handle, event, timeDetails) {
+            const MIN_MINUTES = 5;
+            const start = new Date(event.start.dateTime);
+            const dayStart = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+            const startMin = (start - dayStart) / 60000;
+            const fmt = (d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+            const savedEnd = this._pendingEndFor(event) || event.end?.dateTime || new Date(start.getTime() + 15 * 60000).toISOString();
+            let endMin = (new Date(savedEnd) - dayStart) / 60000;
+            const maxEnd = Math.max(24 * 60, endMin);
+            this._pendingEnd = null;
+
+            const apply = (minutes, changed = true) => {
+                if (changed) {
+                    endMin = Math.min(maxEnd, Math.max(startMin + MIN_MINUTES, Math.round(minutes / 5) * 5));
+                    const iso = new Date(dayStart.getTime() + endMin * 60000).toISOString();
+                    if (event._isDraft) {
+                        event.end = { dateTime: iso };
+                        if (this._draftEvent) this._draftEvent.end = event.end;
+                    } else {
+                        this._pendingEnd = { id: event.id, dateTime: iso };
+                    }
+                }
+                const end = new Date(dayStart.getTime() + endMin * 60000);
+                const duration = Math.round(endMin - startMin);
+                timeDetails.textContent = `${fmt(start)} to ${fmt(end)} (${duration} minute${duration === 1 ? '' : 's'})`;
+                handle.setAttribute('aria-valuenow', String(duration));
+                handle.setAttribute('aria-valuetext', timeDetails.textContent);
+                box.style.minHeight = `${Math.max(64, this._minuteTop(endMin) - this._minuteTop(startMin) - 2)}px`;
+            };
+
+            handle.tabIndex = 0;
+            handle.setAttribute('role', 'slider');
+            handle.setAttribute('aria-label', 'Event length in minutes');
+            handle.setAttribute('aria-valuemin', String(MIN_MINUTES));
+            handle.setAttribute('aria-valuemax', String(maxEnd - startMin));
+            handle.title = 'Drag to change length (5 min steps)';
+            apply(endMin, false);
+
+            handle.addEventListener('keydown', (e) => {
+                const step = { ArrowDown: 5, ArrowRight: 5, ArrowUp: -5, ArrowLeft: -5 }[e.key];
+                if (!step) return;
+                e.preventDefault();
+                e.stopPropagation();
+                apply(endMin + step);
+            });
+
+            handle.addEventListener('pointerdown', (e) => {
+                if (e.button !== 0) return;
+                e.stopPropagation();
+                e.preventDefault();
+                const startY = e.clientY;
+                const endY = this._minuteTop(endMin);
+                box.classList.add('gc-event-resizing');
+                const onMove = (ev) => apply(this._minuteAtY(endY + ev.clientY - startY));
+                const onUp = () => {
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                    window.removeEventListener('pointercancel', onUp);
+                    box.classList.remove('gc-event-resizing');
+                };
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+                window.addEventListener('pointercancel', onUp);
+            });
         }
 
         _attachDragHandlers(box, resizeHandle, item) {
@@ -767,6 +944,7 @@ function defineCalendarUIElement() {
                         if (this._mode === 'week') this._openMoreDialog(event);
                         else {
                             this._editingEventId = event.id;
+                            this._pendingEnd = null;
                             this._render();
                         }
                         return;
@@ -1222,6 +1400,12 @@ function defineCalendarUIElement() {
                     .gc-color-swatch:focus-visible { outline: 3px solid var(--gc-base); outline-offset: 2px; box-shadow: 0 0 0 5px var(--gc-text); }
                     .gc-color-swatch:disabled { cursor: default; opacity: 0.6; }
                     .gc-edit-actions { display: flex; gap: 0.25rem; }
+                    .gc-edit-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
+                    .gc-edit-row .gc-color-picker { padding: 4px; }
+                    .gc-edit-time { font-size: 0.7rem; opacity: 0.85; font-variant-numeric: tabular-nums; }
+                    .gc-event-editing .gc-resize-handle { width: 14px; height: 14px; }
+                    .gc-event-editing { padding-bottom: 1.1rem; }
+                    .gc-event-resizing { cursor: ns-resize; }
                     .gc-edit-actions button { font: inherit; font-size: 0.7rem; padding: 0.2rem 0.45rem; border-radius: 0.25rem; border: 1px solid var(--gc-line); cursor: pointer; background: var(--gc-base); color: var(--gc-text); }
                     .gc-edit-actions button[type="submit"] { background: var(--gc-text); color: var(--gc-base); border-color: var(--gc-text); }
                     dialog.gc-more-dialog { border: 1px solid var(--gc-line); border-radius: 0.75rem; padding: 0; width: min(32rem, calc(100vw - 2rem)); box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.18); font-family: inherit; color: var(--gc-text); background: var(--gc-base); }
@@ -1245,7 +1429,7 @@ function defineCalendarUIElement() {
                 <div class="gc-toolbar" part="toolbar">
                     <button type="button" class="gc-heading-btn" part="heading" data-toggle-calbox="true" title="Toggle month picker">${headerLabel}${this._loading ? ' (Loading...)' : ''} &#9662;</button>
                     <div class="gc-controls" part="controls">
-                        ${this._provider?.sources?.length ? '<label>New events <select class="gc-create-source" aria-label="Calendar for new events"></select></label>' : ''}
+                        ${this._provider?.sources?.length > 1 ? '<label>New events <select class="gc-create-source" aria-label="Calendar for new events"></select></label>' : ''}
                         <button type="button" part="button" data-nav="-1">&lsaquo; Prev</button>
                         <button type="button" part="button" data-nav="today">Now</button>
                         <button type="button" part="button" data-nav="1">Next &rsaquo;</button>
@@ -1274,7 +1458,7 @@ function defineCalendarUIElement() {
                 for (const source of this._provider.sources) {
                     const option = document.createElement('option');
                     option.value = source;
-                    option.textContent = source;
+                    option.textContent = this._provider.sourceLabels?.[source] || source;
                     option.selected = source === this._provider.createSource;
                     sourceSelect.appendChild(option);
                 }
@@ -1414,5 +1598,5 @@ if (typeof globalThis !== 'undefined') {
 // Importing the module is enough to use <calendar-ui> in markup.
 defineCalendarUIElement();
 
-export { defineCalendarUIElement };
+export { defineCalendarUIElement, createLocalCalendarProvider };
 export default Calendar;

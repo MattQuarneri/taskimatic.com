@@ -4,7 +4,7 @@
  * contributing events to one persistent calendar, with Tasks and Contacts in an account modal.
  */
 
-import { Calendar } from './calendarUI.js';
+import { Calendar, createLocalCalendarProvider } from './calendarUI.js';
 
 const APPLE_MANAGE_URL = 'https://account.apple.com/account/manage';
 const MICROSOFT_PORTAL_URL = 'https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade';
@@ -1088,6 +1088,7 @@ export function unifiedCalendarProvider(sources, onError = () => {}) {
     };
     const api = {
         sources: Object.keys(sources),
+        sourceLabels: { local: 'This browser' },
         createSource: Object.keys(sources)[0],
         async getEvents(options) {
             const entries = Object.entries(sources);
@@ -1222,6 +1223,8 @@ export class TaskTimeConnector extends HTMLElement {
     _updateCalendarSources() {
         if (!this._calendar) return;
         const sources = Object.fromEntries(Object.entries(this._providers).filter(([key]) => this._status[key] && this._visible[key]));
+        // Browser-stored events are always available, with or without a connected account.
+        sources.local = createLocalCalendarProvider();
         this._calendar.provider = unifiedCalendarProvider(sources, message => this._showMessage(message));
     }
 

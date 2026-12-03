@@ -113,8 +113,92 @@ test('an unconnected calendar renders its local schedule without an error', asyn
         let renders = 0;
         calendar._render = () => { renders++; };
         completion = calendar.refresh().then(() => {
-            assert.equal(renders, 1);
+            assert.ok(calendar.provider.isLocal);
+            assert.ok(calendar.provider.newEvent, 'events can be created without a connected provider');
+            assert.ok(renders >= 1);
             assert.equal(calendar._error, '');
+        });
+    });
+    await completion;
+});
+
+test('local calendar provider creates, lists, moves and deletes browser-stored events', async () => {
+    const { createLocalCalendarProvider } = await import('../js/calendarUI.js');
+    const local = createLocalCalendarProvider({ storageKey: 'test:local-crud' });
+    const created = await local.newEvent({ summary: 'Dentist', start: '2026-12-03T17:00:00.000Z', end: '2026-12-03T17:15:00.000Z' });
+    assert.equal(created.start.dateTime, '2026-12-03T17:00:00.000Z');
+    const range = { start: new Date('2026-12-03T00:00:00Z'), end: new Date('2026-12-04T00:00:00Z') };
+    assert.deepEqual((await local.getEvents(range)).map(e => e.summary), ['Dentist']);
+    assert.equal((await local.getEvents({ start: new Date('2026-12-04T00:00:00Z'), end: new Date('2026-12-05T00:00:00Z') })).length, 0);
+    const moved = await local.updateEvent(created.id, { start: '2026-12-03T18:00:00.000Z', end: '2026-12-03T18:30:00.000Z' });
+    assert.equal(moved.end.dateTime, '2026-12-03T18:30:00.000Z');
+    await local.deleteEvent(created.id);
+    assert.equal((await local.getEvents(range)).length, 0);
+});
+
+test('new-event resize tracks duration in 5-minute steps below the rendered size', () => modelCalendar(calendar => {
+    const node = () => {
+        const listeners = {}, attrs = {};
+        return { listeners, attrs, style: {}, classList: { add() {}, remove() {} }, textContent: '',
+            setAttribute(name, value) { attrs[name] = value; },
+            addEventListener(type, fn) { listeners[type] = fn; } };
+    };
+    const windowListeners = {};
+    const previousWindow = globalThis.window;
+    globalThis.window = { addEventListener: (t, fn) => { windowListeners[t] = fn; }, removeEventListener: (t) => { delete windowListeners[t]; } };
+    try {
+        const start = new Date(2026, 11, 3, 9, 0);
+        const event = { _isDraft: true, start: { dateTime: start.toISOString() },
+            end: { dateTime: new Date(2026, 11, 3, 9, 15).toISOString() } };
+        const box = node(), handle = node(), details = node();
+        calendar._attachLengthResize(box, handle, event, details);
+        const label = (h, m) => new Date(2026, 11, 3, h, m).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        assert.equal(details.textContent, `${label(9, 0)} to ${label(9, 15)} (15 minutes)`);
+
+        const slotPx = calendar._slotTop(41) - calendar._slotTop(40);
+        handle.listeners.pointerdown({ button: 0, clientY: 500, stopPropagation() {}, preventDefault() {} });
+        windowListeners.pointermove({ clientY: 500 + slotPx * 3 });          // +45 min
+        assert.equal(details.textContent, `${label(9, 0)} to ${label(10, 0)} (60 minutes)`);
+        windowListeners.pointermove({ clientY: 500 - slotPx * 0.4 });        // 9:09 → rounds to 9:10
+        assert.equal(details.textContent, `${label(9, 0)} to ${label(9, 10)} (10 minutes)`);
+        assert.equal(box.style.minHeight, '64px', 'box keeps its editor height while the duration shrinks');
+        windowListeners.pointermove({ clientY: 0 });                          // far above the start
+        assert.equal(details.textContent, `${label(9, 0)} to ${label(9, 5)} (5 minutes)`);
+        windowListeners.pointerup();
+        assert.equal(event.end.dateTime, new Date(2026, 11, 3, 9, 5).toISOString());
+        assert.equal(windowListeners.pointermove, undefined);
+
+        handle.listeners.keydown({ key: 'ArrowDown', preventDefault() {}, stopPropagation() {} });
+        assert.equal(handle.attrs['aria-valuenow'], '10');
+    } finally { globalThis.window = previousWindow; }
+}));
+
+test('editing an existing event changes its length only on save', async () => {
+    let completion;
+    modelCalendar(calendar => {
+        const node = () => {
+            const listeners = {};
+            return { listeners, style: {}, classList: { add() {}, remove() {} }, textContent: '',
+                setAttribute() {}, addEventListener(type, fn) { listeners[type] = fn; } };
+        };
+        const event = { id: 'e1', summary: 'Standup', start: { dateTime: new Date(2026, 11, 3, 9, 0).toISOString() },
+            end: { dateTime: new Date(2026, 11, 3, 9, 30).toISOString() } };
+        calendar._events = [event];
+        const handle = node();
+        calendar._attachLengthResize(node(), handle, event, node());
+        const key = { key: 'ArrowDown', preventDefault() {}, stopPropagation() {} };
+        handle.listeners.keydown(key);
+        handle.listeners.keydown(key);
+        assert.equal(event.end.dateTime, new Date(2026, 11, 3, 9, 30).toISOString(), 'unsaved length leaves the event alone');
+        let sent;
+        calendar._provider = { updateEvent: async (id, patch) => { sent = patch; return patch; } };
+        calendar._render = () => {};
+        const control = () => ({ value: '', disabled: false });
+        const input = { ...control(), value: 'Standup' };
+        completion = calendar._saveInlineEdit(event, input, control(), control(), control()).then(() => {
+            assert.equal(sent.end, new Date(2026, 11, 3, 9, 40).toISOString());
+            assert.equal(sent.start, event.start.dateTime);
+            assert.equal(calendar._pendingEnd, null);
         });
     });
     await completion;
