@@ -1,4 +1,5 @@
 import { openTaskAgentPanel } from './task-agent-panels.js';
+import { autoFitTextarea } from '../js/fit-textarea.js';
 import { openAgentToolbench } from './agent-toolbench.js';
 import './task-sync-controls.js';
 import { isSyncing } from '../js/task-sync.js';
@@ -290,9 +291,8 @@ class TaskItem extends HTMLElement {
                     display: block;
                     width: 100%;
                     min-height: 70px;
-                    max-height: 150px;
-                    resize: vertical;
-                    overflow: auto;
+                    resize: none;
+                    overflow: hidden;
                     border: 0;
                     padding: 2px 3px;
                     background: transparent;
@@ -414,8 +414,6 @@ class TaskItem extends HTMLElement {
                 .notes, .prompts { display: block; width: 100%; min-height: 48px; max-height: 180px; resize: vertical; border: 1px solid #d6d0c3; border-radius: 0 8px 8px 8px; background: rgba(245,240,229,.55); padding: 8px; color: var(--ink, #18242b); font-size: var(--font-lg, 14px); line-height: 1.45; }
                 .footer { display: flex; align-items: end; justify-content: space-between; gap: 5px; margin: 5px 0 0 5px; }
                 .age { color: var(--muted, #697177); font: 650 var(--font-xs, 10px)/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
-                :host([table-detail]) .footer { margin-left: 0; flex-wrap: wrap; }
-                .table-back { min-height: 30px; height: auto; padding: 0 8px; border: 1px solid var(--line, #cfc8b8); border-radius: 6px; background: var(--panel, #fffdf7); font-size: var(--font-md, 12px); }
                 .tabled-control { display: inline-flex; align-items: center; gap: 5px; color: var(--muted, #697177); font-size: var(--font-xs, 10px); font-weight: 750; cursor: pointer; }
                 .tabled-control input { width: 15px; height: 15px; accent-color: var(--yellow, #e8b949); }
                 .actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
@@ -539,7 +537,6 @@ class TaskItem extends HTMLElement {
                 </div>
                 <div id="task-sync-panel" role="tabpanel" data-editor-panel="sync" aria-labelledby="task-sync-tab" hidden><task-sync-controls></task-sync-controls></div>
                 <div class="footer">
-                    ${this.hasAttribute('table-detail') ? `<button class="table-back" type="button" aria-label="${escapeHTML(t('ui.text.backToTaskTable'))}">${escapeHTML(t('ui.text.table'))}</button>` : ''}
                     <span class="age" title="${escapeHTML(t('ui.text.createdValue24', { value24: new Date(this._task.createdAt).toLocaleString() }))}"></span>
                     <div class="actions"><label class="tabled-control"><input class="tabled" type="checkbox" ${tabled ? 'checked' : ''}> ${escapeHTML(t('ui.text.tabled'))}</label>${deleteControl}</div>
                 </div>
@@ -690,7 +687,6 @@ class TaskItem extends HTMLElement {
 
         this.shadowRoot.querySelector('.complete-check').addEventListener('click', () => this.emit('task-status-toggle'));
         this.shadowRoot.querySelector('.today-check').addEventListener('change', (event) => this.emit('task-today-change', { today: event.target.checked }));
-        this.shadowRoot.querySelector('.table-back')?.addEventListener('click', () => this.emit('task-table-back'));
         this.shadowRoot.querySelector('.tabled').addEventListener('change', (event) => this.emit('task-tabled-change', { tabled: event.target.checked }));
         this.shadowRoot.querySelectorAll('.timer').forEach((button) => button.addEventListener('click', () => this.emit('task-timer-toggle', { actor: button.dataset.actor })));
 
@@ -837,8 +833,7 @@ class TaskItem extends HTMLElement {
     }
 
     resizeText(textarea) {
-        textarea.style.height = 'auto';
-        textarea.style.height = `${Math.min(150, Math.max(30, textarea.scrollHeight))}px`;
+        autoFitTextarea(textarea, { min: 30 });
     }
 }
 customElements.define('task-item', TaskItem);

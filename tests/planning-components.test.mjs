@@ -56,6 +56,7 @@ const context = vm.createContext({
     customElements: {define(name, component) {registry.set(name, component);}}
 });
 // Exercise the shared file controls in the same DOM harness as planning cards.
+vm.runInContext(fs.readFileSync(new URL('../js/fit-textarea.js', import.meta.url), 'utf8').replace(/^export /gm, ''), context);
 vm.runInContext(fs.readFileSync(new URL('../js/file-associations.js', import.meta.url), 'utf8')
     .replace(/^import .*;\n/gm, '').replace(/^export /gm, ''), context);
 for (const name of ['planning', 'plan', 'goal', 'want']) {

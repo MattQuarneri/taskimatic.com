@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 const source = fs.readFileSync(new URL('../webcomp/task-item.js', import.meta.url), 'utf8');
+const fitSource = fs.readFileSync(new URL('../js/fit-textarea.js', import.meta.url), 'utf8').replace(/^export /gm, '');
 const names = ['task', 'notes', 'prompts', 'associations', 'time'];
 function createItem(mode = 'compact') {
     const tabNames = mode === 'compact' ? names : names.slice(1);
@@ -19,7 +20,7 @@ function createItem(mode = 'compact') {
     const pendingTimers = new Map();
     let timerId = 0;
     let TaskItem;
-    vm.runInNewContext(source.slice(source.indexOf('class TaskItem')), {
+    vm.runInNewContext(`${fitSource}\n${source.slice(source.indexOf('class TaskItem'))}`, {
         HTMLElement: class {
             attachShadow() {
                 this.shadowRoot = {

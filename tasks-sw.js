@@ -2,7 +2,7 @@
 // Activate a complete shell immediately; existing pages keep their loaded code
 // until refreshed, so updates don't require closing every Taskimatic tab.
 const CACHE_PREFIX = 'taskimatic-tasks-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v15`;
+const CACHE_NAME = `${CACHE_PREFIX}v16`;
 const SHELL_ASSETS = [
     './index.html',
     './css/tasks.css',
@@ -33,6 +33,7 @@ const SHELL_ASSETS = [
     './js/task-model.js',
     './js/today-time-model.js',
     './js/file-associations.js',
+    './js/fit-textarea.js',
     './js/file-repo.js',
     './js/file-zip.js',
     './webcomp/floating-file-view.js',

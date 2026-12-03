@@ -37,11 +37,12 @@ class TaskWorkspace extends HTMLElement {
         this.search = '';
         this.sortKey = 'default';
         this.sortDir = 'asc';
-        this.tablePreferences = { enabled: false, presets: [], selected: null };
+        this.tablePreferences = { enabled: false, layout: 'table', presets: [], selected: null };
         try {
             const saved = JSON.parse(localStorage.getItem('taskimatic-table-preferences') || 'null');
             if (saved) {
                 this.tablePreferences.enabled = saved.enabled === true;
+                this.tablePreferences.layout = saved.layout === 'tree' ? 'tree' : 'table';
                 this.tablePreferences.presets = Array.isArray(saved.presets) ? saved.presets.filter(item =>
                     typeof item?.name === 'string' && item.name.trim() && Array.isArray(item.order)
                     && item.order.every(type => typeof type === 'string')).map(item => ({
@@ -50,7 +51,7 @@ class TaskWorkspace extends HTMLElement {
                 this.tablePreferences.selected = this.tablePreferences.presets.some(item => item.name === saved.selected) ? saved.selected : null;
             }
         } catch (error) { /* Preferences are optional when storage is unavailable. */ }
-        this.tableTaskId = null;
+        this.tableReturnTaskId = null;
         this.taskTable = document.createElement('task-table');
         this.ready = new Promise((resolve, reject) => { this.resolveReady = resolve; this.rejectReady = reject; });
         this.ready.catch(() => {}); // Consumers still observe rejection without a startup unhandled-rejection.
@@ -398,7 +399,7 @@ class TaskWorkspace extends HTMLElement {
                     </section>
                     </div>
                     <div class="list-toolbar">
-                        <div class="list-heading"><h2>${escapeHTML(t('ui.text.plannedTasks'))}</h2><span class="list-count">${escapeHTML(t('ui.text.0Shown'))}</span><label class="table-toggle"><input class="table-checkbox" type="checkbox"> ${escapeHTML(t('ui.text.table2'))}</label><button class="hierarchy-button" type="button" aria-haspopup="dialog" hidden>${escapeHTML(t('ui.text.hierarchy'))}</button></div>
+                        <div class="list-heading"><h2>${escapeHTML(t('ui.text.plannedTasks'))}</h2><span class="list-count">${escapeHTML(t('ui.text.0Shown'))}</span><label class="table-toggle"><input class="table-checkbox" type="checkbox"> ${escapeHTML(t('ui.text.table2'))}</label><label class="table-toggle"><input class="tree-checkbox" type="checkbox"> ${escapeHTML(t('ui.text.tree'))}</label><button class="hierarchy-button" type="button" aria-haspopup="dialog" hidden>${escapeHTML(t('ui.text.hierarchy'))}</button></div>
                         <div class="list-toolbar-right">
                             <task-sort-controls class="main-sort" aria-label="${escapeHTML(t('ui.text.sortMainTaskList'))}"></task-sort-controls>
                             <searcher-element on-now-filter class="task-search" aria-label="${escapeHTML(t('ui.text.searchTasks'))}"></searcher-element>
@@ -503,7 +504,7 @@ class TaskWorkspace extends HTMLElement {
             <div class="toast-region" role="status" aria-live="polite"></div>
             <task-hierarchy-editor></task-hierarchy-editor>
             <dialog class="calendar-task-dialog" id="calendar-task-dialog" aria-label="Edit task">
-                <div class="calendar-task-dialog-header"><strong>Edit task</strong><button type="button" data-close-calendar-task aria-label="Close task editor">✕</button></div>
+                <div class="calendar-task-dialog-header"><strong>Edit task</strong><button type="button" data-close-calendar-task aria-label="Done editing task" title="Done">✓</button></div>
                 <div class="calendar-task-editor"></div>
             </dialog>
             <dialog class="agent-manager" id="agent-manager" aria-labelledby="agent-manager-title">
@@ -1420,13 +1421,15 @@ class TaskWorkspace extends HTMLElement {
         });
         this.bindPlanningEvents();
         this.bindAgentEvents();
-        this.querySelector('.table-checkbox').checked = this.tablePreferences.enabled;
-        this.querySelector('.table-checkbox').addEventListener('change', event => {
-            this.tablePreferences.enabled = event.target.checked;
-            this.tableTaskId = null;
-            this.saveTablePreferences();
-            this.renderTasks();
-        });
+        // Table and Tree are alternative layouts of one grouped view.
+        for (const layout of ['table', 'tree']) {
+            this.querySelector(`.${layout}-checkbox`).addEventListener('change', event => {
+                this.tablePreferences.enabled = event.target.checked;
+                if (event.target.checked) this.tablePreferences.layout = layout;
+                this.saveTablePreferences();
+                this.renderTasks();
+            });
+        }
         this.querySelector('.hierarchy-button').addEventListener('click', () => {
             this.querySelector('task-hierarchy-editor').show({ tasks: this.filteredTasks(), ...this.tablePreferences });
         });
@@ -1435,23 +1438,13 @@ class TaskWorkspace extends HTMLElement {
             this.saveTablePreferences();
             this.renderTasks();
         });
+        // Table and Tree open a task in the shared edit dialog; closing it
+        // returns focus to the task's row.
         this.addEventListener('task-table-open', event => {
-            this.tableTaskId = event.detail.id;
-            this.tableScrollY = this.querySelector('#tasks-view').scrollTop;
-            this.renderTasks();
-            this.querySelector('task-item[table-detail]')?.shadowRoot.querySelector('.text')?.focus({ preventScroll: true });
+            this.tableReturnTaskId = event.detail.id;
+            this.openCalendarTask(event.detail.id);
         });
-        this.addEventListener('task-table-back', () => {
-            const id = this.tableTaskId;
-            this.tableTaskId = null;
-            this.renderTasks();
-            this.taskTable.focusTask(id);
-            this.querySelector('#tasks-view').scrollTo({ top: this.tableScrollY ?? 0, behavior: 'instant' });
-        });
-        this.addEventListener('task-table-filter', event => {
-            this.tableTaskId = null;
-            this.setAssociationFilter(event.detail);
-        });
+        this.addEventListener('task-table-filter', event => this.setAssociationFilter(event.detail));
         this.querySelector('.capture-input').addEventListener('input', (event) => {
             this.querySelector('.task-search').value = event.target.value;
             this.search = event.target.value.trim().toLowerCase();
@@ -1475,7 +1468,6 @@ class TaskWorkspace extends HTMLElement {
         });
 
         this.querySelectorAll('.nav-button').forEach((button) => button.addEventListener('click', () => {
-            this.tableTaskId = null;
             this.setMainView('tasks');
             this.statusFilter = button.dataset.status;
             this.querySelectorAll('.nav-button').forEach((candidate) => candidate.classList.toggle('active', candidate === button));
@@ -1497,9 +1489,19 @@ class TaskWorkspace extends HTMLElement {
             const bounds = taskDialog.getBoundingClientRect();
             if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) taskDialog.close();
         });
+        // Ctrl/Cmd+Enter finishes editing: the text area saves on blur, then the dialog closes.
+        taskDialog.addEventListener('keydown', event => {
+            if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') taskDialog.close();
+        });
         taskDialog.addEventListener('close', () => {
+            // Blur the focused field first so a pending debounced edit is saved
+            // before the editor is removed.
+            taskDialog.querySelector('task-item')?.shadowRoot?.activeElement?.blur();
             this.calendarTaskId = null;
             taskDialog.querySelector('.calendar-task-editor').replaceChildren();
+            const returnId = this.tableReturnTaskId;
+            this.tableReturnTaskId = null;
+            if (returnId && this.taskTable.isConnected) this.taskTable.focusTask(returnId);
         });
         this.querySelectorAll('.today-sort').forEach(controls => {
             controls.addEventListener('task-sort-change', (event) => {
@@ -1758,7 +1760,6 @@ class TaskWorkspace extends HTMLElement {
     }
 
     setAssociationFilter(association, { updateUrl = true } = {}) {
-        this.tableTaskId = null;
         this.associationFilter = association;
         if (updateUrl) this.updateLocationHash(association);
         this.renderAll();
@@ -1781,7 +1782,6 @@ class TaskWorkspace extends HTMLElement {
         this.setMainView('tasks');
         const task = this.tasks.find((item) => item.id === taskId);
         if (!task) return;
-        if (this.tablePreferences.enabled) this.tableTaskId = taskId;
         this.onNow = false;
         this.querySelector('.task-search').onNow = false;
         this.statusFilter = task.tabled ? 'tabled' : task.status === 'done' ? 'done' : 'open';
@@ -1797,6 +1797,12 @@ class TaskWorkspace extends HTMLElement {
         this.renderAssociations();
         this.renderTasks();
         requestAnimationFrame(() => {
+            if (this.tablePreferences.enabled) {
+                this.tableReturnTaskId = taskId;
+                this.openCalendarTask(taskId);
+                window.focus();
+                return;
+            }
             const element = [...this.querySelectorAll('task-item')].find((item) => item.dataset.taskId === taskId);
             if (!element) return;
             element.setAttribute('attention', '');
@@ -2167,6 +2173,8 @@ class TaskWorkspace extends HTMLElement {
         this.querySelector('.list-count').textContent = t('ui.text.shown', { count: tasks.length });
         const hierarchyButton = this.querySelector('.hierarchy-button');
         hierarchyButton.hidden = !this.tablePreferences.enabled;
+        this.querySelector('.table-checkbox').checked = this.tablePreferences.enabled && this.tablePreferences.layout === 'table';
+        this.querySelector('.tree-checkbox').checked = this.tablePreferences.enabled && this.tablePreferences.layout === 'tree';
         hierarchyButton.textContent = this.tablePreferences.selected || t('ui.text.hierarchy');
         const filterBar = this.querySelector('.active-filter');
         const filterPlan = this.planFilter ? this.plans.find(plan => plan.id === this.planFilter) : null;
@@ -2175,15 +2183,15 @@ class TaskWorkspace extends HTMLElement {
         if (filterPlan) filterBits.push(t('ui.text.planFilter', { plan: filterPlan.text }));
         if (this.associationFilter) filterBits.push(`${this.associationFilter.type}: ${this.associationFilter.type === 'file' ? fileAssociationName(this.associationFilter) : this.associationFilter.value}`);
         filterBar.querySelector('span').textContent = filterBits.join(' · ');
+        // Keep keyboard focus on the same Table/Tree row across a redraw.
+        const focusedTaskId = this.taskTable.shadowRoot.activeElement?.dataset?.taskId;
         list.replaceChildren();
-        if (!tasks.some(task => task.id === this.tableTaskId)) this.tableTaskId = null;
         if (this.tablePreferences.enabled && tasks.length) {
             const preset = this.tablePreferences.presets.find(item => item.name === this.tablePreferences.selected);
-            this.taskTable.setData(tasks, preset?.order ?? null);
-            this.taskTable.hidden = Boolean(this.tableTaskId);
+            this.taskTable.setData(tasks, preset?.order ?? null, this.tablePreferences.layout);
             list.append(this.taskTable);
+            if (focusedTaskId) this.taskTable.focusTask(focusedTaskId);
         }
-        const detailTasks = this.tablePreferences.enabled ? tasks.filter(task => task.id === this.tableTaskId) : tasks;
         if (!this.tablePreferences.enabled && tasks.some(task => task.today)) {
             for (const [name, members] of [[t('ui.text.today'), tasks.filter(task => task.today)], [t('ui.text.otherTasks'), tasks.filter(task => !task.today)]]) {
                 if (!members.length) continue;
@@ -2200,7 +2208,7 @@ class TaskWorkspace extends HTMLElement {
                 list.append(group);
             }
         } else {
-            detailTasks.forEach(task => list.append(this.createTaskItem(task, this.tablePreferences.enabled)));
+            if (!this.tablePreferences.enabled) tasks.forEach(task => list.append(this.createTaskItem(task)));
         }
         if (!tasks.length) {
             const empty = document.createElement('div');
@@ -2217,10 +2225,9 @@ class TaskWorkspace extends HTMLElement {
         }
     }
 
-    createTaskItem(task, tableDetail = false) {
+    createTaskItem(task) {
         const element = document.createElement('task-item');
         element.backgroundColor = this.todayTaskColors.get(task.id) || '';
-        element.toggleAttribute('table-detail', tableDetail);
         element.agentCatalog = this.agents;
         element.editorTab = this.taskEditorTabs.get(task.id) ?? null;
         element.compactTab = this.taskCompactTabs.has(task.id) ? this.taskCompactTabs.get(task.id) : 'task';
@@ -2626,6 +2633,8 @@ class TaskWorkspace extends HTMLElement {
             this.renderAssociations();
             this.renderPlanning();
             this.querySelector('task-visualization').tasks = this.tasks;
+            // Table and Tree hold no editors, so they can redraw with the saved values.
+            if (this.tablePreferences.enabled) this.renderTasks();
         }
         this.emitChange('updated', updated);
         return cloneValue(updated);

@@ -1,4 +1,5 @@
 import { createFilePill, installFileAssociationEditor } from '../js/file-associations.js';
+import { autoFitTextarea } from '../js/fit-textarea.js';
 import { COMMON_PROPERTIES, cloneValue, canonicalType, parseQuickTask } from '../js/task-model.js';
 export class PlanningItem extends HTMLElement {
     constructor() {
@@ -115,9 +116,7 @@ export class PlanningItem extends HTMLElement {
     }
 
     resizeTitle() {
-        const input = this.shadowRoot.querySelector('.text');
-        input.style.height = 'auto';
-        input.style.height = `${Math.min(150, Math.max(30, input.scrollHeight))}px`;
+        autoFitTextarea(this.shadowRoot.querySelector('.text'), { min: 30 });
     }
 
     get untrimmedFields() { return []; }
@@ -167,8 +166,9 @@ export class PlanningItem extends HTMLElement {
                 label { display: grid; gap: 5px; margin-bottom: 6px; color: var(--muted, #697177); font-size: var(--font-xs, 10px); }
                 textarea, input, select { width: 100%; min-width: 0; min-height: 34px; border: 1px solid var(--line, #cfc8b8); border-radius: 8px; background: var(--panel, #fffdf7); padding: 8px; color: var(--ink, #18242b); font-size: var(--font-base, 13px); }
                 .title-row { display: flex; align-items: start; gap: 8px; }
-                .text { display: block; flex: 1; width: 100%; min-height: 60px; max-height: 150px; border: 0; padding: 2px 3px; background: transparent; font-size: var(--font-xl, 16px); font-weight: 720; line-height: 1.45; resize: vertical; overflow: auto; }
-                .planning-tabs { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 9px; }
+                .text { display: block; flex: 1; width: 100%; min-height: 60px; border: 0; padding: 2px 3px; background: transparent; font-size: var(--font-xl, 16px); font-weight: 720; line-height: 1.45; resize: none; overflow: hidden; }
+                .tab-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 3px 12px; margin-top: 9px; }
+                .planning-tabs { display: flex; flex-wrap: wrap; gap: 3px; flex: 1 1 auto; min-width: 0; }
                 .planning-tabs button { min-height: max(24px, 1.8em); padding: 3px 7px; border-bottom: 0; border-radius: 6px 6px 0 0; background: transparent; color: var(--muted, #697177); font-size: var(--font-xs, 10px); }
                 .planning-tabs button[aria-selected="true"] { background: var(--ink, #18242b); color: white; border-color: var(--ink, #18242b); }
                 [data-planning-panel] { min-width: 0; }
@@ -204,7 +204,7 @@ export class PlanningItem extends HTMLElement {
                 h3 { margin: 0 0 8px; font-size: var(--font-md, 12px); color: var(--muted, #697177); }
                 .child-form { display: flex; gap: 6px; }
                 .child-form input { flex: 1; }
-                .footer { display: flex; justify-content: space-between; gap: 10px; margin-top: 5px; align-items: center; }
+                .footer { display: flex; gap: 10px; align-items: center; margin-left: auto; white-space: nowrap; }
                 .age { color: var(--muted, #697177); font-size: var(--font-xs, 10px); }
                 .delete { min-height: 27px; border: 0; padding: 4px 0; background: transparent; color: var(--muted, #697177); font-size: var(--font-xs, 10px); }
                 .delete.armed { color: var(--accent, #D00E00); }
@@ -221,8 +221,11 @@ export class PlanningItem extends HTMLElement {
             <link rel="stylesheet" href="./css/record-tabs.css">
             <article class="planning-card">
                 <div class="title-row"><textarea class="text" rows="1" maxlength="1000" aria-label="${escapeHTML(t('ui.text.value1Title', { value1: t(`ui.text.${singular}`) }))}"></textarea>${this.renderSummary()}</div>
-                <div class="planning-tabs" role="tablist" aria-label="${escapeHTML(t(`ui.text.${singular}`))}">
-                    ${this.tabs.map(tab => `<button type="button" role="tab" id="planning-${tab.id}-tab" data-planning-tab="${tab.id}" aria-controls="planning-${tab.id}-panel">${escapeHTML(tab.label)}</button>`).join('')}
+                <div class="tab-bar">
+                    <div class="planning-tabs" role="tablist" aria-label="${escapeHTML(t(`ui.text.${singular}`))}">
+                        ${this.tabs.map(tab => `<button type="button" role="tab" id="planning-${tab.id}-tab" data-planning-tab="${tab.id}" aria-controls="planning-${tab.id}-panel">${escapeHTML(tab.label)}</button>`).join('')}
+                    </div>
+                    <div class="footer"><button class="delete" type="button">${escapeHTML(t('ui.text.deleteValue10', { value10: uiLabel(singular) }))}</button><span class="age"></span></div>
                 </div>
                 ${this.renderDetails()}
                 <div role="tabpanel" tabindex="0" id="planning-associations-panel" data-planning-panel="associations" aria-labelledby="planning-associations-tab" hidden>
@@ -249,7 +252,6 @@ export class PlanningItem extends HTMLElement {
                 <div class="children"></div>
                 <form class="child-form"><input class="child-text" maxlength="1000" aria-label="${escapeHTML(t('ui.text.newValue', { value7: uiLabel(childKind.slice(0, -1)) }))}" placeholder="${escapeHTML(t(this.childPlaceholderKey))}" required><button type="submit">${escapeHTML(t('ui.text.addValue9', { value9: uiLabel(childKind.slice(0, -1)) }))}</button></form>
                 </div>
-                <div class="footer"><span class="age"></span><button class="delete" type="button">${escapeHTML(t('ui.text.deleteValue10', { value10: uiLabel(singular) }))}</button></div>
             </article>
         `;
         for (const field of this.editableFields) {
