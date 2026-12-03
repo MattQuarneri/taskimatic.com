@@ -178,6 +178,11 @@ function normalizeTask(input = {}) {
     };
 }
 
+function isActiveTask(task) {
+    return task.status === 'open' && !task.tabled
+        && (task.today === true || TIMER_ACTORS.some(actor => Boolean(task.activeTimers?.[actor])));
+}
+
 function parseQuickTask(raw) {
     const associations = [];
     const tokenPattern = /#([\w-]+):(?:"([^"]+)"|([^\s#]+))/g;
@@ -259,4 +264,4 @@ function colorFor(value) {
     return COLOR_PALETTE[Math.abs(hash) % COLOR_PALETTE.length];
 }
 
-export { DB_NAME, DB_VERSION, STORE_NAME, APP_VERSION, COMMON_PROPERTIES, TIMER_ACTORS, COLOR_PALETTE, cloneValue, uid, nowISO, cleanString, canonicalType, setText, basenameFromPathLike, extractTaskLinks, durationCache, currentDay, invalidateDurationCache, completedDurationsForTask, completedDurationsTodayForTask, normalizeTask, parseQuickTask, durationForTask, durationTodayForTask, formatAge, formatDuration, formatProtectTime, colorFor };
+export { DB_NAME, DB_VERSION, STORE_NAME, APP_VERSION, COMMON_PROPERTIES, TIMER_ACTORS, COLOR_PALETTE, cloneValue, uid, nowISO, cleanString, canonicalType, setText, basenameFromPathLike, extractTaskLinks, durationCache, currentDay, invalidateDurationCache, completedDurationsForTask, completedDurationsTodayForTask, normalizeTask, isActiveTask, parseQuickTask, durationForTask, durationTodayForTask, formatAge, formatDuration, formatProtectTime, colorFor };

@@ -1,5 +1,5 @@
 import { openAgentToolbench } from './agent-toolbench.js';
-import { APP_VERSION, TIMER_ACTORS, cloneValue, uid, nowISO, cleanString, canonicalType, setText, durationCache, currentDay, invalidateDurationCache, completedDurationsTodayForTask, normalizeTask, parseQuickTask, durationForTask, durationTodayForTask, formatDuration, formatProtectTime, colorFor } from '../js/task-model.js';
+import { APP_VERSION, TIMER_ACTORS, cloneValue, uid, nowISO, cleanString, canonicalType, setText, durationCache, currentDay, invalidateDurationCache, completedDurationsTodayForTask, normalizeTask, isActiveTask, parseQuickTask, durationForTask, durationTodayForTask, formatDuration, formatProtectTime, colorFor } from '../js/task-model.js';
 import { WorkspaceLiveModel } from '../js/workspace-live-model.js';
 import { TaskRepository } from '../js/task-repository.js';
 import { downloadBlob } from '../js/download.js';
@@ -345,9 +345,10 @@ class TaskWorkspace extends HTMLElement {
                         <div class="eyebrow rail-eyebrow">${escapeHTML(t('ui.text.views'))}</div>
                         <nav class="nav-list" aria-label="${escapeHTML(t('ui.text.taskViews'))}">
                             <div class="association-filter-pills" hidden></div>
-                            <button class="nav-button active" type="button" data-status="open"><span>${escapeHTML(t('ui.text.active'))}</span><span class="nav-count" data-count="open">0</span></button>
+                            <button class="nav-button" type="button" data-status="active"><span>${escapeHTML(t('ui.text.active'))}</span><span class="nav-count" data-count="active">0</span></button>
+                            <button class="nav-button active" type="button" data-status="open"><span>${escapeHTML(t('ui.text.planned'))}</span><span class="nav-count" data-count="open">0</span></button>
                             <button class="nav-button" type="button" data-status="tabled"><span>${escapeHTML(t('ui.text.tabled'))}</span><span class="nav-count" data-count="tabled">0</span></button>
-                            <button class="nav-button" type="button" data-status="all"><span>${escapeHTML(t('ui.text.allTasks'))}</span><span class="nav-count" data-count="all">0</span></button>
+                            <button class="nav-button" type="button" data-status="all"><span>${escapeHTML(t('ui.text.all'))}</span><span class="nav-count" data-count="all">0</span></button>
                             <button class="nav-button" type="button" data-status="done"><span>${escapeHTML(t('ui.text.completed'))}</span><span class="nav-count" data-count="done">0</span></button>
                         </nav>
                         <hr class="rail-rule">
@@ -397,7 +398,7 @@ class TaskWorkspace extends HTMLElement {
                     </section>
                     </div>
                     <div class="list-toolbar">
-                        <div class="list-heading"><h2>${escapeHTML(t('ui.text.activeTasks'))}</h2><span class="list-count">${escapeHTML(t('ui.text.0Shown'))}</span><label class="table-toggle"><input class="table-checkbox" type="checkbox"> ${escapeHTML(t('ui.text.table2'))}</label><button class="hierarchy-button" type="button" aria-haspopup="dialog" hidden>${escapeHTML(t('ui.text.hierarchy'))}</button></div>
+                        <div class="list-heading"><h2>${escapeHTML(t('ui.text.plannedTasks'))}</h2><span class="list-count">${escapeHTML(t('ui.text.0Shown'))}</span><label class="table-toggle"><input class="table-checkbox" type="checkbox"> ${escapeHTML(t('ui.text.table2'))}</label><button class="hierarchy-button" type="button" aria-haspopup="dialog" hidden>${escapeHTML(t('ui.text.hierarchy'))}</button></div>
                         <div class="list-toolbar-right">
                             <task-sort-controls class="main-sort" aria-label="${escapeHTML(t('ui.text.sortMainTaskList'))}"></task-sort-controls>
                             <searcher-element on-now-filter class="task-search" aria-label="${escapeHTML(t('ui.text.searchTasks'))}"></searcher-element>
@@ -1693,6 +1694,7 @@ class TaskWorkspace extends HTMLElement {
     filteredTasks() {
         return this.sortedTasks().filter((task) => {
             if (this.onNow && !TIMER_ACTORS.some(actor => task.activeTimers?.[actor])) return false;
+            if (this.statusFilter === 'active' && !isActiveTask(task)) return false;
             if (this.statusFilter === 'open' && (task.status !== 'open' || task.tabled)) return false;
             if (this.statusFilter === 'tabled' && !task.tabled) return false;
             if (this.statusFilter === 'done' && task.status !== 'done') return false;
@@ -2003,10 +2005,12 @@ class TaskWorkspace extends HTMLElement {
                 return 0;
             });
         };
-        const activeTasks = sortTasksForPip(this.tasks.filter((task) => task.status === 'open' && !task.tabled && matchesPipSearch(task)));
+        const plannedTasks = sortTasksForPip(this.tasks.filter((task) => task.status === 'open' && !task.tabled && matchesPipSearch(task)));
+        const activeTasks = plannedTasks.filter(isActiveTask);
         const tabledTasks = sortTasksForPip(this.tasks.filter((task) => task.tabled && matchesPipSearch(task)));
         const views = [
-            { id: 'open', label: t('ui.text.active'), tasks: activeTasks },
+            { id: 'active', label: t('ui.text.active'), tasks: activeTasks },
+            { id: 'open', label: t('ui.text.planned'), tasks: plannedTasks },
             { id: 'tabled', label: t('ui.text.tabled'), tasks: tabledTasks }
         ];
         tabs.replaceChildren();
@@ -2020,7 +2024,7 @@ class TaskWorkspace extends HTMLElement {
             tab.addEventListener('click', () => { this.pipTab = view.id; this.renderPipWindow(); });
             tabs.append(tab);
         }
-        const tasks = views.find((view) => view.id === this.pipTab)?.tasks || activeTasks;
+        const tasks = views.find((view) => view.id === this.pipTab)?.tasks || plannedTasks;
         list.replaceChildren();
         if (!tasks.length) {
             const empty = pipDocument.createElement('div');
@@ -2140,7 +2144,7 @@ class TaskWorkspace extends HTMLElement {
     renderTasks() {
         const tasks = this.filteredTasks();
         const list = this.querySelector('.task-list');
-        const heading = this.statusFilter === 'all' ? t('ui.text.allTasks') : this.statusFilter === 'done' ? t('ui.text.completedTasks') : this.statusFilter === 'tabled' ? t('ui.text.tabledTasks') : t('ui.text.activeTasks');
+        const heading = this.statusFilter === 'all' ? t('ui.text.all') : this.statusFilter === 'done' ? t('ui.text.completedTasks') : this.statusFilter === 'tabled' ? t('ui.text.tabledTasks') : this.statusFilter === 'active' ? t('ui.text.activeTasks') : t('ui.text.plannedTasks');
         this.querySelector('.list-heading h2').textContent = heading;
         this.querySelector('.list-count').textContent = t('ui.text.shown', { count: tasks.length });
         const hierarchyButton = this.querySelector('.hierarchy-button');
@@ -2243,6 +2247,7 @@ class TaskWorkspace extends HTMLElement {
     renderCounts() {
         this.querySelector('[data-workspace-count="times"]').textContent = this.tasks.filter(task => task.today).length;
         for (const kind of ['tasks', 'plans', 'goals', 'wants']) this.querySelector(`[data-workspace-count="${kind}"]`).textContent = this[kind].length;
+        this.querySelector('[data-count="active"]').textContent = this.tasks.filter(isActiveTask).length;
         this.querySelector('[data-count="all"]').textContent = this.tasks.length;
         this.querySelector('[data-count="open"]').textContent = this.tasks.filter((task) => task.status === 'open' && !task.tabled).length;
         this.querySelector('[data-count="tabled"]').textContent = this.tasks.filter((task) => task.tabled).length;

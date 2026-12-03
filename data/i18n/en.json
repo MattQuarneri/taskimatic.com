@@ -2,6 +2,9 @@
   "Lang": "English",
   "ui": {
     "text": {
+      "planned": "Planned",
+      "plannedTasks": "Planned tasks",
+      "all": "All",
       "tapShareThenAddToHomeScreenAndAddIfTheOptionIsMissingOpenThisPageInSafariAndTryAgain": "Tap Share, then Add to Home Screen and Add. If the option is missing, open this page in Safari and try again.",
       "openYourBrowserSMenuAndChooseInstallAppOrAddToHomeScreenThenConfirmIfTheOptionIsMissi": "Open your browser’s menu (⋮) and choose Install app or Add to Home screen, then confirm. If the option is missing, open this page in Chrome.",
       "keepTaskimaticOnYourPhone": "Keep Taskimatic on your phone",

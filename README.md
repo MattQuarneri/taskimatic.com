@@ -271,3 +271,62 @@ can override the default proxy URL in the Apple connection dialog. See
 `cloud.html` for self-hosting options and local AI connection guidance.
 This file is served to browsers: do not put client secrets, access tokens, Apple
 passwords, or other private credentials in it. Reload the page after changing it.
+
+## Agent tasks and Agent Toolbench
+
+A task's **Agent** tab retains the existing `prompts` text and adds `agentContext`,
+`agentTools` (selected tool names), `agentCriteria`, and `agentRun` (last run ID,
+status, timestamps, result and error). These fields travel with task JSON exports.
+Use **Run agent**, or `taskimatic.tools.call('createSubagent', {taskId, name?})`,
+to start an independent headless Meme conversation. This assigns a named agent,
+adds an `agent` association, and starts the agent clock. `getSubagent({taskId})`
+returns the saved outcome; `cancelSubagent({taskId})` stops a worker and its children.
+Workers return `{completed, summary, evidence}` as JSON. A positive completion report
+with evidence completes the task; mock results, blockers and replies without that
+report leave it open with status `review`.
+Failures, cancellation, completion and interrupted-page recovery stop the clock.
+Workers run only while the page stays open, with limits of four concurrent workers,
+three delegation levels, twelve model iterations and five minutes per run.
+Reloading marks abandoned runs `interrupted`; it does not silently resume work.
+Where Web Locks is available, a run holds a task lock so another tab cannot start
+a duplicate worker or mark its live run interrupted. Use one tab in browsers
+without Web Locks.
+The Meme adapter uses the connected runtime's HeadlessAgent constructor and its
+sibling `agent/core/agent-state-store.js`; compatible runtime hosting is required.
+
+**Settings → Agent Tools** opens the **Agent Toolbench**. Its separate IndexedDB
+`taskimatic-agent-tools` stores `toolName`, `toolDescription`, `toolSignature`
+(a JSON Schema object), and `toolCode` (a function expression). For example:
+
+```js
+async (args, api) => {
+    return { taskCount: (await api.listTasks()).length };
+}
+```
+
+Functions receive an arguments object and `window.taskimatic`. The tool catalog
+updates immediately when a tool is saved or deleted. Meme can inspect and edit
+source through `listAgentTools`, `saveAgentTool`, and `deleteAgentTool`. The
+Toolbench can run a tool with test arguments and import/export `.js` bundles.
+An exported bundle is a JavaScript array of tool records, with source stored as
+strings; importing validates syntax and metadata without executing that source.
+You can also import a standalone function, an `export default` function, or a
+single `const name = …` function export; then edit its description and argument
+schema in the Toolbench. Imports merge by tool name. Built-in tool names cannot be replaced.
+
+The initial `readDiskFile`, `writeDiskFile`, and `runScript` tools return
+`{mock: true, implemented: false, ...}`. Replace their source with calls to your
+own authenticated proxy as endpoints are implemented. No disk or shell access is
+provided by these stubs. Browser JavaScript executes with page privileges: tool
+selection is a model-facing catalog, not an isolation boundary. Endpoints must
+enforce their own access rules. Cancellation blocks subsequent worker dispatches
+and aborts model requests; arbitrary JavaScript already executing may continue.
+
+Export both the workspace and the Toolbench before experimenting. Toolbench
+exports are separate from workspace JSON, attachment ZIPs and portable HTML.
+Restoring browser backups restores browser data; it cannot reverse changes a real
+endpoint has already made to disk or another service.
+
+Validation: run `node --test --import ./tests/i18n-test-context.mjs tests/*.test.mjs`.
+Serve this directory and open `tests/agent-toolbench-browser.html` to exercise real
+IndexedDB persistence, tool execution and import/export in an isolated test database.
