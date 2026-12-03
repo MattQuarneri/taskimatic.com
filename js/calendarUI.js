@@ -1,8 +1,29 @@
 /**
  * Standalone interactive Calendar Web Component (<calendar-ui>).
+ * Shared by taskimatic.com (js/calendarUI.js) and MENTIC (public/webcomp/calendar-ui.js);
+ * keep the two copies identical so either can be dropped into the other app.
+ *
  * Connect to any compatible calendar provider (e.g. gTools or msTools) via:
- * Theme with --calendar-base-color, --calendar-text-color, --calendar-line-color, and --calendar-accent-color.
  *   Calendar.connect(gTools, { mode: 'day' | 'week', date, calendarId, sleepRange: '0:00-6:00' })
+ * or use the element directly (importing this module defines <calendar-ui>).
+ *
+ * Data inputs:
+ *   el.provider      editable calendar provider (getEvents/newEvent/updateEvent/deleteEvent/getColors)
+ *   el.taskSchedule  { tasks, segments } from taskimatic's buildTodaySchedule(); click → 'calendar:task-open'
+ *   el.localEvents   read-only items: [{ id, title, start, end, color?, source?, kind?, data? }];
+ *                    click → 'calendar:item-open' with { item } (kind 'task' also fires 'calendar:task-open')
+ *
+ * Theming — three layers, each overriding the one before:
+ *   1. theme="taskimatic" (fixed light parchment palette) or theme="mentic" (dark; follows MENTIC's tokens.css:
+ *      --panel-bg, --text-main, --border-color, --accent-blue, …).
+ *      No theme attribute keeps the neutral defaults.
+ *   2. CSS custom properties set on the element or any ancestor:
+ *      --calendar-base-color, --calendar-text-color, --calendar-line-color, --calendar-accent-color,
+ *      --calendar-surface-color, --calendar-muted-color, --calendar-now-color, --calendar-danger-color,
+ *      --calendar-danger-surface, --calendar-backdrop, --calendar-font-family, --calendar-radius,
+ *      --calendar-max-height, --calendar-color-scheme, --calendar-local-mix (how much base color tints local events).
+ *   3. ::part() selectors: toolbar, heading, controls, button, calbox, grid, times, day-column, column-header,
+ *      event, local-event, dialog.
  */
 
 const FALLBACK_EVENT_COLORS = {
@@ -210,23 +231,42 @@ function defineCalendarUIElement() {
         }
         get taskSchedule() { return this._taskSchedule; }
 
+        set localEvents(items) {
+            this._extraEvents = Array.isArray(items) ? items : [];
+            if (this.isConnected) this._render();
+        }
+        get localEvents() { return this._extraEvents || []; }
+
+        // Split at local midnight so long spans remain visible on each day.
+        _splitAtMidnight(id, startValue, endValue, props) {
+            const events = [];
+            let start = new Date(startValue);
+            const end = new Date(endValue);
+            if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return events;
+            while (start < end) {
+                const midnight = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
+                const stop = new Date(Math.min(end.getTime(), midnight.getTime()));
+                events.push({ id: `${id}:${localDateKey(start)}`, start: { dateTime: start.toISOString() },
+                    end: { dateTime: stop.toISOString() }, _local: true, ...props });
+                start = stop;
+            }
+            return events;
+        }
+
         _localEvents() {
             const tasks = new Map((this._taskSchedule?.tasks || []).map(({ color, completesAt, ...task }) => [task.id, task]));
-            return (this._taskSchedule?.segments || []).flatMap((segment, index) => {
-                const events = [];
-                // Split at local midnight so long schedules remain visible on each day.
-                let start = new Date(segment.start);
-                const end = new Date(segment.end);
-                while (start < end) {
-                    const midnight = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
-                    const stop = new Date(Math.min(end.getTime(), midnight.getTime()));
-                    events.push({ id: `local:${segment.taskId || "break"}:${index}:${localDateKey(start)}`, summary: segment.text || 'Break',
-                        start: { dateTime: start.toISOString() }, end: { dateTime: stop.toISOString() },
-                        _local: true, _task: tasks.get(segment.taskId), _background: segment.color });
-                    start = stop;
-                }
-                return events;
+            const scheduled = (this._taskSchedule?.segments || []).flatMap((segment, index) =>
+                this._splitAtMidnight(`local:${segment.taskId || 'break'}:${index}`, segment.start, segment.end,
+                    { summary: segment.text || 'Break', _task: tasks.get(segment.taskId), _background: segment.color }));
+            const extra = this.localEvents.flatMap((item, index) => {
+                const start = item.start?.dateTime || item.start;
+                const end = item.end?.dateTime || item.end || new Date(new Date(start).getTime() + 15 * 60 * 1000);
+                return this._splitAtMidnight(`item:${item.id ?? index}`, start, end, {
+                    summary: item.title || item.summary || '(Untitled)', _item: item, _background: item.color,
+                    _source: item.source, _task: item.kind === 'task' ? { id: item.taskId || item.id } : undefined
+                });
             });
+            return [...scheduled, ...extra];
         }
 
         _slotTop(slot) { return this._slotOffsets[Math.max(0, Math.min(96, slot))]; }
@@ -480,10 +520,11 @@ function defineCalendarUIElement() {
             const leftPct = col * widthPct;
 
             const colorEntry = event._isDraft
-                ? { background: 'var(--calendar-line-color, #e5e7eb)', foreground: 'var(--calendar-text-color, #111827)' }
-                : (this._colors[event.colorId] || { background: 'var(--calendar-accent-color, #2563eb)', foreground: 'var(--calendar-base-color, #ffffff)' });
+                ? { background: 'var(--gc-line)', foreground: 'var(--gc-text)' }
+                : (this._colors[event.colorId] || { background: 'var(--gc-accent)', foreground: 'var(--gc-base)' });
             const box = document.createElement('div');
             box.className = event._isDraft ? 'gc-event gc-event-draft' : 'gc-event';
+            box.setAttribute('part', 'event');
             if (event.id) box.dataset.eventId = String(event.id);
             box.dataset.startSlot = startSlot;
             box.dataset.endSlot = endSlot;
@@ -496,21 +537,28 @@ function defineCalendarUIElement() {
 
             if (event._local) {
                 box.classList.add('gc-local-event');
+                box.setAttribute('part', 'event local-event');
+                if (event._item?.kind) box.dataset.kind = event._item.kind;
                 box.style.backgroundColor = event._background
-                    ? `color-mix(in srgb, var(--calendar-base-color, #fff) 55%, ${event._background})`
-                    : 'var(--calendar-surface-color, #f3f4f6)';
-                box.style.color = 'var(--calendar-text-color, #111827)';
+                    ? `color-mix(in srgb, var(--gc-base) var(--gc-local-mix), ${event._background})`
+                    : 'var(--gc-surface, #f3f4f6)';
+                box.style.color = 'var(--gc-text)';
                 box.textContent = event.summary;
                 const format = value => new Date(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-                box.title = `${event.summary}: ${format(event.start.dateTime)}–${format(event.end.dateTime)}`;
-                if (event._task) {
+                box.title = `${event.summary}: ${format(event.start.dateTime)}–${format(event.end.dateTime)}${event._source ? ` · ${event._source}` : ''}`;
+                if (event._task || event._item) {
                     box.classList.add('gc-task-event');
                     box.setAttribute('role', 'button');
-                    box.setAttribute('aria-label', `${box.title} — Edit task`);
+                    box.setAttribute('aria-label', `${box.title} — ${event._item?.actionLabel || 'Edit task'}`);
                     box.tabIndex = 0;
-                    const open = () => this.dispatchEvent(new CustomEvent('calendar:task-open', {
-                        detail: { taskId: event._task.id }, bubbles: true, composed: true
-                    }));
+                    const open = () => {
+                        if (event._item) this.dispatchEvent(new CustomEvent('calendar:item-open', {
+                            detail: { item: event._item }, bubbles: true, composed: true
+                        }));
+                        if (event._task) this.dispatchEvent(new CustomEvent('calendar:task-open', {
+                            detail: { taskId: event._task.id, item: event._item }, bubbles: true, composed: true
+                        }));
+                    };
                     box.addEventListener('click', event => { event.stopPropagation(); open(); });
                     box.addEventListener('keydown', event => {
                         if (event.key === 'Enter' || event.key === ' ') {
@@ -738,6 +786,7 @@ function defineCalendarUIElement() {
             if (!dialog) {
                 dialog = document.createElement('dialog');
                 dialog.className = 'gc-more-dialog';
+                dialog.setAttribute('part', 'dialog');
                 dialog.setAttribute('aria-labelledby', 'gc-more-title');
                 root.appendChild(dialog);
             }
@@ -1046,7 +1095,7 @@ function defineCalendarUIElement() {
             }
 
             return `
-                <div class="gc-calbox" role="region" aria-label="Calendar month picker">
+                <div class="gc-calbox" part="calbox" role="region" aria-label="Calendar month picker">
                     <div class="gc-cb-head">
                         <span class="gc-cb-title">${monthLabel}</span>
                         <div class="gc-cb-nav">
@@ -1074,103 +1123,134 @@ function defineCalendarUIElement() {
             const prevScrollTop = root.querySelector('.gc-scroll')?.scrollTop;
             root.innerHTML = `
                 <style>
-                    :host { --calendar-surface-color: color-mix(in srgb, var(--calendar-base-color, #fff) 94%, var(--calendar-text-color, #111827)); --calendar-muted-color: color-mix(in srgb, var(--calendar-text-color, #111827) 65%, var(--calendar-base-color, #fff)); }
-                    :host { display: block; font-family: system-ui, -apple-system, sans-serif; color: var(--calendar-text-color, #111827); background: var(--calendar-base-color, #fff); border: 1px solid var(--calendar-line-color, #e5e7eb); border-radius: 0.75rem; overflow: hidden; }
+                    /* Theme presets only feed fallbacks, so --calendar-* set on the element or any ancestor always wins. */
+                    :host([theme="taskimatic"]) {
+                        --gc-theme-base: #fffdf7; --gc-theme-text: #18242b; --gc-theme-line: #cfc8b8;
+                        --gc-theme-accent: #315f91; --gc-theme-muted: #697177; --gc-theme-now: #18242b;
+                        --gc-theme-font: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                        --gc-theme-backdrop: rgb(24 36 43 / 0.45);
+                    }
+                    :host([theme="mentic"]) {
+                        --gc-theme-base: var(--panel-bg, #13151b); --gc-theme-text: var(--text-main, #f0f3f8);
+                        --gc-theme-line: var(--border-color, #2b303d); --gc-theme-accent: var(--accent-blue, #4f8cff);
+                        --gc-theme-surface: var(--panel-bg-subtle, #191c24); --gc-theme-muted: var(--text-muted, #9aa3b4);
+                        --gc-theme-now: var(--accent-rose, #ef4444); --gc-theme-danger: #fca5a5;
+                        --gc-theme-danger-surface: rgb(239 68 68 / 0.14); --gc-theme-backdrop: rgb(0 0 0 / 0.65);
+                        --gc-theme-radius: var(--radius-md, 10px); --gc-theme-scheme: dark; --gc-theme-local-mix: 35%;
+                        --gc-theme-font: inherit;
+                    }
+                    :host {
+                        --gc-base: var(--calendar-base-color, var(--gc-theme-base, #fff));
+                        --gc-text: var(--calendar-text-color, var(--gc-theme-text, #111827));
+                        --gc-line: var(--calendar-line-color, var(--gc-theme-line, #e5e7eb));
+                        --gc-accent: var(--calendar-accent-color, var(--gc-theme-accent, #2563eb));
+                        --gc-surface: var(--calendar-surface-color, var(--gc-theme-surface, color-mix(in srgb, var(--gc-base) 94%, var(--gc-text))));
+                        --gc-muted: var(--calendar-muted-color, var(--gc-theme-muted, color-mix(in srgb, var(--gc-text) 65%, var(--gc-base))));
+                        --gc-now: var(--calendar-now-color, var(--gc-theme-now, #000));
+                        --gc-danger: var(--calendar-danger-color, var(--gc-theme-danger, #b91c1c));
+                        --gc-danger-surface: var(--calendar-danger-surface, var(--gc-theme-danger-surface, #fef2f2));
+                        --gc-backdrop: var(--calendar-backdrop, var(--gc-theme-backdrop, rgb(15 23 42 / 0.55)));
+                        --gc-local-mix: var(--calendar-local-mix, var(--gc-theme-local-mix, 55%));
+                    }
+                    :host { display: block; color-scheme: var(--calendar-color-scheme, var(--gc-theme-scheme, light)); font-family: var(--calendar-font-family, var(--gc-theme-font, system-ui, -apple-system, sans-serif)); color: var(--gc-text); background: var(--gc-base); border: 1px solid var(--gc-line); border-radius: var(--calendar-radius, var(--gc-theme-radius, 0.75rem)); overflow: hidden; }
+                    :host([hidden]) { display: none; }
                     :host([fill-height]) { display: flex; flex-direction: column; height: 100%; min-height: 0; box-sizing: border-box; }
                     :host([fill-height]) .gc-scroll { flex: 1 1 0; min-height: 0; max-height: none; }
                     :host([fill-height]) .gc-toolbar, :host([fill-height]) .gc-calbox,
                     :host([fill-height]) .gc-all-day, :host([fill-height]) .gc-error { flex-shrink: 0; }
-                    .gc-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--calendar-line-color, #e5e7eb); background: var(--calendar-surface-color, #f9fafb); flex-wrap: wrap; }
-                    .gc-heading-btn { margin: 0; font: inherit; font-size: 1rem; font-weight: 600; background: none; border: none; padding: 0.15rem 0.4rem; border-radius: 0.375rem; cursor: pointer; color: var(--calendar-text-color, #111827); text-align: left; }
-                    .gc-heading-btn:hover { background: var(--calendar-line-color, #e5e7eb); }
-                    .gc-calbox { padding: 0.75rem 1rem; border-bottom: 1px solid var(--calendar-line-color, #e5e7eb); background: var(--calendar-surface-color, #f8fafc); }
+                    .gc-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--gc-line); background: var(--gc-surface, #f9fafb); flex-wrap: wrap; }
+                    .gc-heading-btn { margin: 0; font: inherit; font-size: 1rem; font-weight: 600; background: none; border: none; padding: 0.15rem 0.4rem; border-radius: 0.375rem; cursor: pointer; color: var(--gc-text); text-align: left; }
+                    .gc-heading-btn:hover { background: var(--gc-line); }
+                    .gc-calbox { padding: 0.75rem 1rem; border-bottom: 1px solid var(--gc-line); background: var(--gc-surface, #f8fafc); }
                     .gc-cb-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
-                    .gc-cb-title { font-size: 0.875rem; font-weight: 600; color: var(--calendar-text-color, #111827); }
+                    .gc-cb-title { font-size: 0.875rem; font-weight: 600; color: var(--gc-text); }
                     .gc-cb-nav { display: flex; gap: 0.25rem; }
-                    .gc-cb-nav button { font: inherit; font-size: 0.85rem; width: 1.75rem; height: 1.75rem; border: 1px solid var(--calendar-line-color, #d1d5db); background: var(--calendar-base-color, #fff); border-radius: 0.375rem; cursor: pointer; color: var(--calendar-text-color, #374151); }
-                    .gc-cb-nav button:hover { background: var(--calendar-surface-color, #f3f4f6); }
+                    .gc-cb-nav button { font: inherit; font-size: 0.85rem; width: 1.75rem; height: 1.75rem; border: 1px solid var(--gc-line); background: var(--gc-base); border-radius: 0.375rem; cursor: pointer; color: var(--gc-text); }
+                    .gc-cb-nav button:hover { background: var(--gc-surface, #f3f4f6); }
                     .gc-cb-grid { display: grid; grid-template-columns: 2.5rem repeat(7, minmax(0, 1fr)); gap: 0.2rem; align-items: center; text-align: center; }
-                    .gc-cb-dow { font-size: 0.7rem; font-weight: 600; color: var(--calendar-muted-color, #6b7280); padding: 0.2rem 0; }
-                    .gc-cb-week { font: inherit; font-size: 0.7rem; font-weight: 600; color: var(--calendar-muted-color, #6b7280); background: var(--calendar-line-color, #e5e7eb); border: none; border-radius: 0.25rem; padding: 0.25rem 0.2rem; cursor: pointer; }
-                    .gc-cb-week:hover { background: var(--calendar-accent-color, #2563eb); color: var(--calendar-base-color, #fff); }
+                    .gc-cb-dow { font-size: 0.7rem; font-weight: 600; color: var(--gc-muted, #6b7280); padding: 0.2rem 0; }
+                    .gc-cb-week { font: inherit; font-size: 0.7rem; font-weight: 600; color: var(--gc-muted, #6b7280); background: var(--gc-line); border: none; border-radius: 0.25rem; padding: 0.25rem 0.2rem; cursor: pointer; }
+                    .gc-cb-week:hover { background: var(--gc-accent); color: var(--gc-base); }
                     .gc-cb-day { font: inherit; font-size: 0.78rem; background: none; border: 1px solid transparent; border-radius: 0.3rem; padding: 0.25rem 0; cursor: pointer; }
-                    .gc-cb-in { font-weight: 700; color: var(--calendar-text-color, #111827); }
-                    .gc-cb-out { font-weight: 400; color: var(--calendar-muted-color, #9ca3af); }
-                    .gc-cb-day:hover { background: var(--calendar-line-color, #e5e7eb); }
-                    .gc-cb-today { border-color: var(--calendar-accent-color, #2563eb); color: var(--calendar-accent-color, #2563eb); }
-                    .gc-cb-selected { background: var(--calendar-accent-color, #2563eb) !important; color: var(--calendar-base-color, #fff) !important; }
-                    .gc-controls { display: flex; gap: 0.35rem; align-items: center; }
-                    .gc-controls button { font: inherit; font-size: 0.75rem; font-weight: 500; padding: 0.35rem 0.65rem; border: 1px solid var(--calendar-line-color, #d1d5db); background: var(--calendar-base-color, #fff); border-radius: 0.375rem; cursor: pointer; color: var(--calendar-text-color, #374151); }
-                    .gc-controls button:hover { background: var(--calendar-surface-color, #f3f4f6); }
-                    .gc-controls button[data-active="true"] { background: var(--calendar-accent-color, #2563eb); color: var(--calendar-base-color, #fff); border-color: var(--calendar-accent-color, #2563eb); }
-                    .gc-error { padding: 0.5rem 1rem; background: #fef2f2; color: #b91c1c; font-size: 0.8rem; border-bottom: 1px solid #fecaca; }
-                    .gc-col-headers { display: grid; grid-template-columns: 3.75rem repeat(${days.length}, minmax(0, 1fr)); position: sticky; top: 0; z-index: 40; border-bottom: 1px solid var(--calendar-line-color, #e5e7eb); background: var(--calendar-base-color, #fff); }
-                    .gc-col-head { font: inherit; padding: 0.4rem 0.5rem; text-align: center; font-size: 0.75rem; font-weight: 600; color: var(--calendar-text-color, #374151); border: none; border-left: 1px solid var(--calendar-surface-color, #f3f4f6); background: transparent; cursor: pointer; }
-                    .gc-col-head:hover { background: var(--calendar-surface-color, #f3f4f6); }
-                    .gc-col-head[data-today="true"] { color: var(--calendar-accent-color, #2563eb); background: var(--calendar-surface-color, #eff6ff); }
-                    .gc-scroll { max-height: 460px; overflow-y: auto; position: relative; scrollbar-gutter: stable; }
+                    .gc-cb-in { font-weight: 700; color: var(--gc-text); }
+                    .gc-cb-out { font-weight: 400; color: var(--gc-muted, #9ca3af); }
+                    .gc-cb-day:hover { background: var(--gc-line); }
+                    .gc-cb-today { border-color: var(--gc-accent); color: var(--gc-accent); }
+                    .gc-cb-selected { background: var(--gc-accent) !important; color: var(--gc-base) !important; }
+                    .gc-controls { display: flex; gap: 0.35rem; align-items: center; flex-wrap: wrap; }
+                    .gc-controls label { font-size: 0.75rem; color: var(--gc-muted); display: flex; gap: 0.3rem; align-items: center; }
+                    .gc-controls select { font: inherit; font-size: 0.75rem; color: var(--gc-text); background: var(--gc-base); border: 1px solid var(--gc-line); border-radius: 0.375rem; padding: 0.25rem; }
+                    .gc-controls button { font: inherit; font-size: 0.75rem; font-weight: 500; padding: 0.35rem 0.65rem; border: 1px solid var(--gc-line); background: var(--gc-base); border-radius: 0.375rem; cursor: pointer; color: var(--gc-text); }
+                    .gc-controls button:hover { background: var(--gc-surface, #f3f4f6); }
+                    .gc-controls button[data-active="true"] { background: var(--gc-accent); color: var(--gc-base); border-color: var(--gc-accent); }
+                    .gc-error { padding: 0.5rem 1rem; background: var(--gc-danger-surface); color: var(--gc-danger); font-size: 0.8rem; border-bottom: 1px solid color-mix(in srgb, var(--gc-danger) 30%, transparent); }
+                    .gc-col-headers { display: grid; grid-template-columns: 3.75rem repeat(${days.length}, minmax(0, 1fr)); position: sticky; top: 0; z-index: 40; border-bottom: 1px solid var(--gc-line); background: var(--gc-base); }
+                    .gc-col-head { font: inherit; padding: 0.4rem 0.5rem; text-align: center; font-size: 0.75rem; font-weight: 600; color: var(--gc-text); border: none; border-left: 1px solid var(--gc-surface, #f3f4f6); background: transparent; cursor: pointer; }
+                    .gc-col-head:hover { background: var(--gc-surface, #f3f4f6); }
+                    .gc-col-head[data-today="true"] { color: var(--gc-accent); background: var(--gc-surface, #eff6ff); }
+                    .gc-scroll { max-height: var(--calendar-max-height, 460px); overflow-y: auto; position: relative; scrollbar-gutter: stable; }
                     .gc-grid { display: grid; grid-template-columns: 3.75rem repeat(${days.length}, minmax(0, 1fr)); position: relative; height: ${this._slotTop(96)}px; }
-                    .gc-times { position: relative; border-right: 1px solid var(--calendar-line-color, #e5e7eb); background: var(--calendar-surface-color, #fafafa); }
-                    .gc-hour-label { position: absolute; right: 0.4rem; font-size: 0.68rem; color: var(--calendar-muted-color, #6b7280); transform: translateY(-50%); }
-                    .gc-day-col { position: relative; border-left: 1px solid var(--calendar-line-color, #e5e7eb);  }
-                    .gc-now-line { position: absolute; left: 0; right: 0; border-top: 2px solid #000; pointer-events: none; z-index: 36; }
+                    .gc-times { position: relative; border-right: 1px solid var(--gc-line); background: var(--gc-surface, #fafafa); }
+                    .gc-hour-label { position: absolute; right: 0.4rem; font-size: 0.68rem; color: var(--gc-muted, #6b7280); transform: translateY(-50%); }
+                    .gc-day-col { position: relative; border-left: 1px solid var(--gc-line);  }
+                    .gc-now-line { position: absolute; left: 0; right: 0; border-top: 2px solid var(--gc-now); pointer-events: none; z-index: 36; }
                     .gc-now-line[hidden] { display: none; }
-                    .gc-slot-line { position: absolute; left: 0; right: 0; border-top: 1px solid color-mix(in srgb, var(--calendar-line-color, #e5e7eb) 50%, transparent); pointer-events: none; }
-                    .gc-slot-line[data-hour="true"] { border-color: var(--calendar-line-color, #e5e7eb); }
-                    .gc-day-col[data-today="true"] { background-color: var(--calendar-surface-color, #f3f4f6); }
+                    .gc-slot-line { position: absolute; left: 0; right: 0; border-top: 1px solid color-mix(in srgb, var(--gc-line) 50%, transparent); pointer-events: none; }
+                    .gc-slot-line[data-hour="true"] { border-color: var(--gc-line); }
+                    .gc-day-col[data-today="true"] { background-color: var(--gc-surface, #f3f4f6); }
                     .gc-event { position: absolute; border-radius: 0.3rem; padding: 0.15rem 0.45rem 0.15rem 0.35rem; font-size: 0.72rem; line-height: 1.2; overflow: hidden; cursor: grab; box-sizing: border-box; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); display: flex; gap: 0.3rem; align-items: baseline; user-select: none; touch-action: none; }
-                    .gc-local-event { cursor: default; touch-action: auto; border: 1px solid var(--calendar-line-color, #e5e7eb); }
+                    .gc-local-event { cursor: default; touch-action: auto; border: 1px solid var(--gc-line); }
                     .gc-task-event { cursor: pointer; }
-                    .gc-task-event:focus-visible { outline: 2px solid var(--calendar-accent-color, #2563eb); outline-offset: 1px; z-index: 35; }
+                    .gc-task-event:focus-visible { outline: 2px solid var(--gc-accent); outline-offset: 1px; z-index: 35; }
                     .gc-all-day { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; font-size: 12px; }
-                    .gc-all-day span { padding: 4px 8px; background: var(--calendar-surface-color, #eff6ff); border-radius: 4px; }
+                    .gc-all-day span { padding: 4px 8px; background: var(--gc-surface, #eff6ff); border-radius: 4px; }
                     .gc-event-dragging { opacity: 0.85; cursor: grabbing; z-index: 30; box-shadow: 0 10px 18px rgb(0 0 0 / 0.22); }
                     .gc-event-saving { opacity: 0.55; pointer-events: none; filter: grayscale(0.3); }
-                    .gc-event-draft { border: 1px dashed var(--calendar-muted-color, #6b7280); }
-                    .gc-draft-preview { position: absolute; left: 2px; right: 2px; border-radius: 0.3rem; background: rgb(156 163 175 / 0.35); border: 1px dashed var(--calendar-muted-color, #6b7280); color: var(--calendar-text-color, #374151); font-size: 0.7rem; font-weight: 500; padding: 0.15rem 0.35rem; box-sizing: border-box; pointer-events: none; z-index: 10; display: flex; align-items: center; }
-                    .gc-draft-preview.gc-draft-active { background: rgb(156 163 175 / 0.55); border-style: solid; z-index: 25; }
+                    .gc-event-draft { border: 1px dashed var(--gc-muted, #6b7280); }
+                    .gc-draft-preview { position: absolute; left: 2px; right: 2px; border-radius: 0.3rem; background: color-mix(in srgb, var(--gc-muted) 35%, transparent); border: 1px dashed var(--gc-muted, #6b7280); color: var(--gc-text); font-size: 0.7rem; font-weight: 500; padding: 0.15rem 0.35rem; box-sizing: border-box; pointer-events: none; z-index: 10; display: flex; align-items: center; }
+                    .gc-draft-preview.gc-draft-active { background: color-mix(in srgb, var(--gc-muted) 55%, transparent); border-style: solid; z-index: 25; }
                     .gc-resize-handle { position: absolute; right: 2px; bottom: 2px; width: 10px; height: 10px; cursor: ns-resize; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; opacity: 0.65; border-radius: 1px; }
                     .gc-resize-handle:hover { opacity: 1; }
                     .gc-event-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
                     .gc-event-time { font-size: 0.65rem; opacity: 0.85; white-space: nowrap; }
                     .gc-event-editing { padding: 0.35rem; box-shadow: 0 8px 16px rgb(0 0 0 / 0.2); }
                     .gc-edit-form { display: flex; flex-direction: column; gap: 0.25rem; width: 100%; }
-                    .gc-edit-form input, .gc-edit-form select { font: inherit; font-size: 0.75rem; padding: 0.2rem 0.3rem; border-radius: 0.25rem; border: 1px solid var(--calendar-line-color, #d1d5db); color: var(--calendar-text-color, #111827); background: var(--calendar-base-color, #fff); }
+                    .gc-edit-form input, .gc-edit-form select { font: inherit; font-size: 0.75rem; padding: 0.2rem 0.3rem; border-radius: 0.25rem; border: 1px solid var(--gc-line); color: var(--gc-text); background: var(--gc-base); }
                     .gc-color-picker { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 0; padding: 6px; border: 0; }
-                    .gc-color-swatch { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; padding: 0; border: 1px solid rgb(0 0 0 / 0.2); border-radius: 50%; cursor: pointer; color: var(--calendar-base-color, #fff); font-size: 16px; font-weight: 700; text-shadow: 0 1px 3px var(--calendar-text-color, #111827); }
-                    .gc-color-swatch[aria-pressed="true"] { outline: 2px solid var(--calendar-text-color, #111827); outline-offset: 2px; }
-                    .gc-color-swatch:focus-visible { outline: 3px solid var(--calendar-base-color, #fff); outline-offset: 2px; box-shadow: 0 0 0 5px var(--calendar-text-color, #111827); }
+                    .gc-color-swatch { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; padding: 0; border: 1px solid rgb(0 0 0 / 0.2); border-radius: 50%; cursor: pointer; color: var(--gc-base); font-size: 16px; font-weight: 700; text-shadow: 0 1px 3px var(--gc-text); }
+                    .gc-color-swatch[aria-pressed="true"] { outline: 2px solid var(--gc-text); outline-offset: 2px; }
+                    .gc-color-swatch:focus-visible { outline: 3px solid var(--gc-base); outline-offset: 2px; box-shadow: 0 0 0 5px var(--gc-text); }
                     .gc-color-swatch:disabled { cursor: default; opacity: 0.6; }
                     .gc-edit-actions { display: flex; gap: 0.25rem; }
-                    .gc-edit-actions button { font: inherit; font-size: 0.7rem; padding: 0.2rem 0.45rem; border-radius: 0.25rem; border: 1px solid var(--calendar-line-color, #d1d5db); cursor: pointer; background: var(--calendar-base-color, #fff); color: var(--calendar-text-color, #111827); }
-                    .gc-edit-actions button[type="submit"] { background: var(--calendar-text-color, #111827); color: var(--calendar-base-color, #fff); border-color: var(--calendar-text-color, #111827); }
-                    dialog.gc-more-dialog { border: 1px solid var(--calendar-line-color, #e5e7eb); border-radius: 0.75rem; padding: 0; width: min(32rem, calc(100vw - 2rem)); box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.18); font-family: inherit; color: var(--calendar-text-color, #111827); background: var(--calendar-base-color, #fff); }
+                    .gc-edit-actions button { font: inherit; font-size: 0.7rem; padding: 0.2rem 0.45rem; border-radius: 0.25rem; border: 1px solid var(--gc-line); cursor: pointer; background: var(--gc-base); color: var(--gc-text); }
+                    .gc-edit-actions button[type="submit"] { background: var(--gc-text); color: var(--gc-base); border-color: var(--gc-text); }
+                    dialog.gc-more-dialog { border: 1px solid var(--gc-line); border-radius: 0.75rem; padding: 0; width: min(32rem, calc(100vw - 2rem)); box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.18); font-family: inherit; color: var(--gc-text); background: var(--gc-base); }
                     dialog.gc-more-dialog:modal { overscroll-behavior: contain; }
-                    dialog.gc-more-dialog::backdrop { background: rgb(15 23 42 / 0.55); overflow: hidden; overscroll-behavior: contain; }
-                    .gc-dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.85rem 1rem; border-bottom: 1px solid var(--calendar-surface-color, #f3f4f6); }
+                    dialog.gc-more-dialog::backdrop { background: var(--gc-backdrop); overflow: hidden; overscroll-behavior: contain; }
+                    .gc-dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.85rem 1rem; border-bottom: 1px solid var(--gc-surface, #f3f4f6); }
                     .gc-dlg-head h4 { margin: 0; font-size: 0.95rem; font-weight: 600; }
-                    .gc-dlg-ext { font-size: 0.75rem; color: var(--calendar-accent-color, #2563eb); text-decoration: none; font-weight: 500; }
+                    .gc-dlg-ext { font-size: 0.75rem; color: var(--gc-accent); text-decoration: none; font-weight: 500; }
                     .gc-dlg-ext:hover { text-decoration: underline; }
                     .gc-dlg-form { display: flex; flex-direction: column; gap: 0.65rem; padding: 1rem; font-size: 0.8rem; }
-                    .gc-dlg-form label { display: flex; flex-direction: column; gap: 0.2rem; font-weight: 500; color: var(--calendar-text-color, #374151); }
-                    .gc-dlg-form input, .gc-dlg-form select, .gc-dlg-form textarea { font: inherit; padding: 0.4rem 0.5rem; border: 1px solid var(--calendar-line-color, #d1d5db); border-radius: 0.375rem; color: var(--calendar-text-color, #111827); background: var(--calendar-base-color, #fff); }
+                    .gc-dlg-form label { display: flex; flex-direction: column; gap: 0.2rem; font-weight: 500; color: var(--gc-text); }
+                    .gc-dlg-form input, .gc-dlg-form select, .gc-dlg-form textarea { font: inherit; padding: 0.4rem 0.5rem; border: 1px solid var(--gc-line); border-radius: 0.375rem; color: var(--gc-text); background: var(--gc-base); }
                     .gc-dlg-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; }
-                    .gc-dlg-err { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 0.375rem; padding: 0.4rem 0.6rem; font-size: 0.78rem; }
+                    .gc-dlg-err { color: var(--gc-danger); background: var(--gc-danger-surface); border: 1px solid color-mix(in srgb, var(--gc-danger) 30%, transparent); border-radius: 0.375rem; padding: 0.4rem 0.6rem; font-size: 0.78rem; }
                     .gc-dlg-actions { display: flex; align-items: center; gap: 0.5rem; padding-top: 0.35rem; }
                     .gc-dlg-spacer { flex: 1; }
-                    .gc-dlg-actions button { font: inherit; font-size: 0.8rem; font-weight: 500; padding: 0.45rem 0.85rem; border-radius: 0.375rem; border: 1px solid var(--calendar-line-color, #d1d5db); background: var(--calendar-base-color, #fff); cursor: pointer; }
-                    .gc-dlg-save { background: var(--calendar-accent-color, #2563eb) !important; color: var(--calendar-base-color, #fff) !important; border-color: var(--calendar-accent-color, #2563eb) !important; }
-                    .gc-dlg-delete { background: #fef2f2 !important; color: #b91c1c !important; border-color: #fecaca !important; }
+                    .gc-dlg-actions button { font: inherit; font-size: 0.8rem; font-weight: 500; padding: 0.45rem 0.85rem; border-radius: 0.375rem; border: 1px solid var(--gc-line); background: var(--gc-base); color: var(--gc-text); cursor: pointer; }
+                    .gc-dlg-save { background: var(--gc-accent) !important; color: var(--gc-base) !important; border-color: var(--gc-accent) !important; }
+                    .gc-dlg-delete { background: var(--gc-danger-surface) !important; color: var(--gc-danger) !important; border-color: color-mix(in srgb, var(--gc-danger) 30%, transparent) !important; }
                 </style>
-                <div class="gc-toolbar">
-                    <button type="button" class="gc-heading-btn" data-toggle-calbox="true" title="Toggle month picker">${headerLabel}${this._loading ? ' (Loading...)' : ''} &#9662;</button>
-                    <div class="gc-controls">
+                <div class="gc-toolbar" part="toolbar">
+                    <button type="button" class="gc-heading-btn" part="heading" data-toggle-calbox="true" title="Toggle month picker">${headerLabel}${this._loading ? ' (Loading...)' : ''} &#9662;</button>
+                    <div class="gc-controls" part="controls">
                         ${this._provider?.sources?.length ? '<label>New events <select class="gc-create-source" aria-label="Calendar for new events"></select></label>' : ''}
-                        <button type="button" data-nav="-1">&lsaquo; Prev</button>
-                        <button type="button" data-nav="today">Now</button>
-                        <button type="button" data-nav="1">Next &rsaquo;</button>
-                        <button type="button" data-mode="day" data-active="${this._mode === 'day'}">Day</button>
-                        <button type="button" data-mode="week" data-active="${this._mode === 'week'}">Week</button>
+                        <button type="button" part="button" data-nav="-1">&lsaquo; Prev</button>
+                        <button type="button" part="button" data-nav="today">Now</button>
+                        <button type="button" part="button" data-nav="1">Next &rsaquo;</button>
+                        <button type="button" part="button" data-mode="day" data-active="${this._mode === 'day'}">Day</button>
+                        <button type="button" part="button" data-mode="week" data-active="${this._mode === 'week'}">Week</button>
                     </div>
                 </div>
                 ${this._showCalBox ? this._renderCalBox() : ''}
@@ -1181,10 +1261,10 @@ function defineCalendarUIElement() {
                     const key = localDateKey(d);
                     const isToday = key === localDateKey(new Date());
                     const label = `${new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(d)} · ${ordinalDay(d.getDate())}`;
-                    return `<button type="button" class="gc-col-head" data-today="${isToday}" data-col-day="${key}" title="Open Day view">${label}</button>`;
+                    return `<button type="button" class="gc-col-head" part="column-header" data-today="${isToday}" data-col-day="${key}" title="Open Day view">${label}</button>`;
                 }).join('')}</div>` : ''}
-                    <div class="gc-grid">
-                        <div class="gc-times"></div>
+                    <div class="gc-grid" part="grid">
+                        <div class="gc-times" part="times"></div>
                     </div>
                 </div>
             `;
@@ -1227,6 +1307,7 @@ function defineCalendarUIElement() {
                 const key = localDateKey(day);
                 const col = document.createElement('div');
                 col.className = 'gc-day-col';
+                col.setAttribute('part', 'day-column');
                 col.dataset.day = key;
                 col.dataset.today = this._mode === 'week' && key === localDateKey(new Date());
                 for (let slot = 0; slot < 96; slot++) {
@@ -1330,4 +1411,8 @@ if (typeof globalThis !== 'undefined') {
     globalThis.Calendar = Calendar;
 }
 
+// Importing the module is enough to use <calendar-ui> in markup.
+defineCalendarUIElement();
+
+export { defineCalendarUIElement };
 export default Calendar;
