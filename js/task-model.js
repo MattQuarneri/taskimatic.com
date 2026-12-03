@@ -161,6 +161,8 @@ function normalizeTask(input = {}) {
         agentTools: Array.isArray(input.agentTools) ? [...new Set(input.agentTools.filter(name => typeof name === 'string'))] : [],
         agentCriteria: String(input.agentCriteria ?? '').slice(0, 10000),
         agentRun: input.agentRun && typeof input.agentRun === 'object' ? cloneValue(input.agentRun) : null,
+        agentWorkArea: input.agentWorkArea && typeof input.agentWorkArea === 'object' ? { title: String(input.agentWorkArea.title || 'Work Area').slice(0, 200), html: String(input.agentWorkArea.html || '').slice(0, 1000000), updatedAt: input.agentWorkArea.updatedAt || createdAt } : null,
+        agentMessages: Array.isArray(input.agentMessages) ? input.agentMessages.filter(message => message && typeof message.text === 'string').map(message => ({ id: cleanString(message.id, 120) || uid('message'), sender: ['manager', 'subagent', 'user', 'system'].includes(message.sender) ? message.sender : 'user', text: message.text.slice(0, 50000), runId: cleanString(message.runId, 120) || null, createdAt: message.createdAt || createdAt })) : [],
         estimatedMinutes: [10, 30, 60, 90].includes(Number(input.estimatedMinutes)) ? Number(input.estimatedMinutes) : null,
         agentId: cleanString(input.agentId, 120) || null,
         status: input.status === 'done' || input.completed === true ? 'done' : 'open',

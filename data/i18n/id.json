@@ -2,6 +2,9 @@
   "Lang": "Bahasa Indonesia",
   "ui": {
     "text": {
+      "planned": "Direncanakan",
+      "plannedTasks": "Tugas yang direncanakan",
+      "all": "Semua",
       "tapShareThenAddToHomeScreenAndAddIfTheOptionIsMissingOpenThisPageInSafariAndTryAgain": "Ketuk Bagikan, lalu Tambah ke Layar Utama dan Tambah. Jika opsi ini tidak ada, buka halaman ini di Safari dan coba lagi.",
       "openYourBrowserSMenuAndChooseInstallAppOrAddToHomeScreenThenConfirmIfTheOptionIsMissi": "Buka menu browser Anda (⋮) lalu pilih Instal aplikasi atau Tambah ke Layar Utama, lalu konfirmasi. Jika opsi ini tidak ada, buka halaman ini di Chrome.",
       "keepTaskimaticOnYourPhone": "Simpan Taskimatic di ponsel Anda",
@@ -427,7 +430,17 @@
       "noGoal": "Tanpa tujuan",
       "plansForGoal": "Rencana untuk tujuan ini",
       "goalsAndPlansFromWant": "Tujuan dan rencana dari keinginan ini",
-      "turnWantIntoGoal": "Ubah keinginan ini menjadi tujuan"
+      "turnWantIntoGoal": "Ubah keinginan ini menjadi tujuan",
+      "includeAssociatedFiles": "Includes Associated Files",
+      "jsonDataFileHint": "a JSON data file will be used",
+      "zipDataFileHint": "a ZIP file which includes files you uploaded into the app will be used",
+      "ok": "OK",
+      "clearAllData": "Clear All Data",
+      "clearAllDataConfirm": "This will clear all your taskimatic data from the browser. If you have not exported your data it will all be lost. Proceed?",
+      "yes": "Yes",
+      "no": "No",
+      "dataTransferFailed": "Data {action} failed: {error}",
+      "invalidDataZip": "Choose a Taskimatic data ZIP containing workspace data and associated files."
     }
   },
   "error": {

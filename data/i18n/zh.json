@@ -2,6 +2,9 @@
   "Lang": "简体中文",
   "ui": {
     "text": {
+      "planned": "已计划",
+      "plannedTasks": "已计划任务",
+      "all": "全部",
       "tapShareThenAddToHomeScreenAndAddIfTheOptionIsMissingOpenThisPageInSafariAndTryAgain": "轻点“分享”，然后选择“添加到主屏幕”并轻点“添加”。如果找不到该选项，请在 Safari 中打开此页面后重试。",
       "openYourBrowserSMenuAndChooseInstallAppOrAddToHomeScreenThenConfirmIfTheOptionIsMissi": "打开浏览器菜单（⋮），选择“安装应用”或“添加到主屏幕”，然后确认。如果找不到该选项，请在 Chrome 中打开此页面。",
       "keepTaskimaticOnYourPhone": "将 Taskimatic 添加到手机",
@@ -427,7 +430,17 @@
       "noGoal": "无目标",
       "plansForGoal": "此目标的计划",
       "goalsAndPlansFromWant": "此愿望的目标和计划",
-      "turnWantIntoGoal": "将此愿望转为目标"
+      "turnWantIntoGoal": "将此愿望转为目标",
+      "includeAssociatedFiles": "Includes Associated Files",
+      "jsonDataFileHint": "a JSON data file will be used",
+      "zipDataFileHint": "a ZIP file which includes files you uploaded into the app will be used",
+      "ok": "OK",
+      "clearAllData": "Clear All Data",
+      "clearAllDataConfirm": "This will clear all your taskimatic data from the browser. If you have not exported your data it will all be lost. Proceed?",
+      "yes": "Yes",
+      "no": "No",
+      "dataTransferFailed": "Data {action} failed: {error}",
+      "invalidDataZip": "Choose a Taskimatic data ZIP containing workspace data and associated files."
     }
   },
   "error": {

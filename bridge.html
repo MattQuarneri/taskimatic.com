@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>taskimatic bridge</title>
+    <!-- Read-only window onto this browser's taskimatic workspace for allowlisted sister apps
+         (MENTIC on net.taskimatic.com / mentic.com). See js/taskimatic-bridge.js for the protocol. -->
+    <style>
+        html, body { margin: 0; background: transparent; font: 13px/1.3 Inter, ui-sans-serif, -apple-system, "Segoe UI", sans-serif; }
+        button { font: inherit; font-weight: 600; width: 100%; padding: 8px 10px; border-radius: 8px; cursor: pointer;
+            border: 1px solid #cfc8b8; background: #fffdf7; color: #18242b; }
+        button:hover { background: #f3efe4; }
+        [hidden] { display: none !important; }
+    </style>
+</head>
+<body>
+    <button type="button" id="grant" hidden>Show my taskimatic workspace</button>
+    <script type="module" src="./js/taskimatic-bridge.js"></script>
+</body>
+</html>

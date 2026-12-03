@@ -2,6 +2,9 @@
   "Lang": "हिन्दी",
   "ui": {
     "text": {
+      "planned": "नियोजित",
+      "plannedTasks": "नियोजित कार्य",
+      "all": "सभी",
       "tapShareThenAddToHomeScreenAndAddIfTheOptionIsMissingOpenThisPageInSafariAndTryAgain": "‘शेयर’ पर टैप करें, फिर ‘होम स्क्रीन में जोड़ें’ और ‘जोड़ें’ चुनें। यदि यह विकल्प नहीं दिखता है, तो इस पेज को Safari में खोलें और पुनः प्रयास करें।",
       "openYourBrowserSMenuAndChooseInstallAppOrAddToHomeScreenThenConfirmIfTheOptionIsMissi": "अपने ब्राउज़र का मेनू (⋮) खोलें और ‘ऐप इंस्टॉल करें’ या ‘होम स्क्रीन में जोड़ें’ चुनें, फिर पुष्टि करें। यदि विकल्प नहीं मिलता है, तो इस पेज को Chrome में खोलें।",
       "keepTaskimaticOnYourPhone": "Taskimatic को अपने फ़ोन पर रखें",
@@ -427,7 +430,17 @@
       "noGoal": "कोई लक्ष्य नहीं",
       "plansForGoal": "इस लक्ष्य की योजनाएँ",
       "goalsAndPlansFromWant": "इस इच्छा से बने लक्ष्य और योजनाएँ",
-      "turnWantIntoGoal": "इस इच्छा को लक्ष्य में बदलें"
+      "turnWantIntoGoal": "इस इच्छा को लक्ष्य में बदलें",
+      "includeAssociatedFiles": "Includes Associated Files",
+      "jsonDataFileHint": "a JSON data file will be used",
+      "zipDataFileHint": "a ZIP file which includes files you uploaded into the app will be used",
+      "ok": "OK",
+      "clearAllData": "Clear All Data",
+      "clearAllDataConfirm": "This will clear all your taskimatic data from the browser. If you have not exported your data it will all be lost. Proceed?",
+      "yes": "Yes",
+      "no": "No",
+      "dataTransferFailed": "Data {action} failed: {error}",
+      "invalidDataZip": "Choose a Taskimatic data ZIP containing workspace data and associated files."
     }
   },
   "error": {

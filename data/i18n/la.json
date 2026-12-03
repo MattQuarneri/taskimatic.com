@@ -2,6 +2,9 @@
   "Lang": "Latina",
   "ui": {
     "text": {
+      "planned": "Proposita",
+      "plannedTasks": "Opera proposita",
+      "all": "Omnia",
       "tapShareThenAddToHomeScreenAndAddIfTheOptionIsMissingOpenThisPageInSafariAndTryAgain": "Preme Communicare, deinde Ad scrinium principale adde et Adde. Si optio deest, hanc paginam in Safari aperi et iterum conare.",
       "openYourBrowserSMenuAndChooseInstallAppOrAddToHomeScreenThenConfirmIfTheOptionIsMissi": "Aperi indicem navigatoris (⋮), elige Applicationem institue vel Ad scrinium principale adde, deinde confirma. Si optio deest, hanc paginam in Chrome aperi.",
       "keepTaskimaticOnYourPhone": "Taskimatic in telephono tuo serva",
@@ -427,7 +430,17 @@
       "noGoal": "Sine meta",
       "plansForGoal": "Consilia huius metae",
       "goalsAndPlansFromWant": "Metae et consilia ex hoc desiderio",
-      "turnWantIntoGoal": "Hoc desiderium in metam converte"
+      "turnWantIntoGoal": "Hoc desiderium in metam converte",
+      "includeAssociatedFiles": "Includes Associated Files",
+      "jsonDataFileHint": "a JSON data file will be used",
+      "zipDataFileHint": "a ZIP file which includes files you uploaded into the app will be used",
+      "ok": "OK",
+      "clearAllData": "Clear All Data",
+      "clearAllDataConfirm": "This will clear all your taskimatic data from the browser. If you have not exported your data it will all be lost. Proceed?",
+      "yes": "Yes",
+      "no": "No",
+      "dataTransferFailed": "Data {action} failed: {error}",
+      "invalidDataZip": "Choose a Taskimatic data ZIP containing workspace data and associated files."
     }
   },
   "error": {

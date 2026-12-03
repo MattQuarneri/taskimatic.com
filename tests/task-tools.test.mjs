@@ -227,3 +227,47 @@ test('read tools wait for queued optimistic planning writes and never report a f
     await assert.rejects(create, /save failed/);
     assert.deepEqual(await read, []);
 });
+
+test('Work Area tools persist executable artifact source separately from run results', async () => {
+    const w = fixture();
+    const task = await w.tools.call('createTask', { input: { text: 'Create a chart' } });
+    const html = '<div id="chart"></div><script>document.querySelector("#chart").textContent = "Rendered";</script>';
+    await w.tools.call('renderTaskWorkArea', { taskId: task.id, title: 'Chart', html });
+    const artifact = await w.tools.call('getTaskWorkArea', { taskId: task.id });
+    assert.equal(artifact.html, html);
+    assert.equal(artifact.title, 'Chart');
+    assert.equal(w.tasks[0].agentRun, null);
+    const restored = normalizeTask(JSON.parse(JSON.stringify(w.tasks[0])));
+    assert.deepEqual(restored.agentWorkArea, artifact);
+    await assert.rejects(w.tools.call('renderTaskWorkArea', { taskId: task.id, html: 'x'.repeat(1000001) }), /1,000,000/);
+    assert.equal((await w.tools.call('getTaskWorkArea', { taskId: task.id })).html, html);
+});
+
+test('concurrent task messages append in order and survive task normalization', async () => {
+    const w = fixture();
+    const task = await w.tools.call('createTask', { input: { text: 'Discuss output' } });
+    await Promise.all([
+        w.appendTaskMessage(task.id, { sender: 'manager', text: 'Make a pie chart.', runId: 'run-1' }),
+        w.appendTaskMessage(task.id, { sender: 'subagent', text: 'Which values?', runId: 'run-1' }),
+        w.appendTaskMessage(task.id, { sender: 'user', text: 'Use 40 and 60.' })
+    ]);
+    const messages = await w.tools.call('listTaskMessages', { taskId: task.id });
+    assert.deepEqual(messages.map(message => message.sender), ['manager', 'subagent', 'user']);
+    assert.equal(messages[0].runId, 'run-1');
+    assert.deepEqual(normalizeTask(JSON.parse(JSON.stringify(w.tasks[0]))).agentMessages, messages);
+    await assert.rejects(w.appendTaskMessage(task.id, { text: '  ' }), /Messages must contain/);
+    assert.equal((await w.tools.call('listTaskMessages', { taskId: task.id })).length, 3);
+});
+
+
+test('live artifact and message writes preserve the mounted task editor', async () => {
+    const w = fixture();
+    const task = await w.createTask({ text: 'Keep my draft' });
+    const item = { dataset: { taskId: task.id }, _task: task };
+    w.querySelectorAll = () => [item];
+    w.renderAll = () => { throw new Error('must not rebuild the editor'); };
+    await w.renderTaskWorkArea(task.id, { html: '<h1>Output</h1>' });
+    await w.appendTaskMessage(task.id, { sender: 'subagent', text: 'Output updated.' });
+    assert.equal(item._task.agentWorkArea.html, '<h1>Output</h1>');
+    assert.equal(item._task.agentMessages[0].text, 'Output updated.');
+});

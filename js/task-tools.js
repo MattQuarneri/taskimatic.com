@@ -76,6 +76,17 @@ export function createTaskToolRegistry(getWorkspace) {
     register('exportData', 'Export all workspace records and settings as JSON. File bytes are backed up separately with taskimatic.fileRepo.', object(), w => w.exportData(), true);
     register('importData', 'Import a workspace export. Merge is the default; replace overwrites the workspace. File bytes must be imported separately.', object({ input: { type: ['object', 'array', 'string'] }, options: object({ strategy: { enum: ['merge', 'replace'] } }) }, ['input']), (w, a) => w.importData(a.input, a.options || {}));
     register('downloadApp', 'Download a portable HTML copy of the app and workspace. Returns a download summary.', object(), w => w.downloadApp());
+    register('renderTaskWorkArea', 'Save HTML/CSS/JavaScript as a task-bound rendered artifact, separate from the final response. Accepts an HTML fragment (a free div) or complete HTML document. Scripts run in an isolated preview, without access to the parent app. Replaces the previous artifact; no disk writes.', object({ taskId: id, html: string, title: string }, ['taskId', 'html']), (w, a) => w.renderTaskWorkArea(a.taskId, a));
+    register('getTaskWorkArea', 'Read a task’s saved Work Area HTML and title.', object({ taskId: id }, ['taskId']), (w, a) => {
+        const task = w.tasks.find(task => task.id === a.taskId);
+        if (!task) throw new Error('Task not found.');
+        return task.agentWorkArea;
+    }, true);
+    register('listTaskMessages', 'Read the task-bound conversation between the managing agent, its subagent, and the user. Messages include sender, timestamp and run ID.', object({ taskId: id }, ['taskId']), (w, a) => {
+        const task = w.tasks.find(task => task.id === a.taskId);
+        if (!task) throw new Error('Task not found.');
+        return task.agentMessages || [];
+    }, true);
     register('getCapabilities', 'Read my registered Taskimatic capabilities, app-only features, limitations, release gaps, and prioritized tool wishlist with source references. Does not inspect task content or verify a live provider.', object(), () => taskCapabilityReport(registry), true);
 
     const registry = {

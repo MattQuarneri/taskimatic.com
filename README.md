@@ -330,3 +330,53 @@ endpoint has already made to disk or another service.
 Validation: run `node --test --import ./tests/i18n-test-context.mjs tests/*.test.mjs`.
 Serve this directory and open `tests/agent-toolbench-browser.html` to exercise real
 IndexedDB persistence, tool execution and import/export in an isolated test database.
+
+
+### Work Area and Messaging
+
+Each task's Agent tab includes **Work Area** and **Messaging** alongside Run,
+Stop, and Toolbench. Both are saved on the task and included in workspace JSON
+and portable exports; an older task starts with an empty artifact and conversation.
+
+**Work Area** is the rendered artifact, separate from the final agent reply.
+It accepts an HTML fragment or a complete document, including CSS and JavaScript,
+for charts, pages, documents and interactive output. The preview runs scripts in
+an iframe without parent-origin privileges. It offers editable HTML source,
+Save and render, Reload preview, and Export HTML. The preview cannot directly
+access `window.taskimatic`; use Taskimatic tools to persist or change app data.
+Network requests from artifact JavaScript still depend on endpoint access rules.
+Saving replaces the previous artifact; the HTML limit is 1,000,000 characters.
+
+```js
+await taskimatic.tools.call('renderTaskWorkArea', {
+    taskId: 'task_…',
+    title: 'Delivery chart',
+    html: '<h1>Delivery</h1><div id="chart">…</div><style>/* … */</style>'
+});
+const artifact = await taskimatic.tools.call('getTaskWorkArea', {taskId: 'task_…'});
+```
+
+**Messaging** records the manager's assignment, the worker's visible replies,
+explicit agent messages, user messages, and failure/cancellation notices with
+sender, timestamp and run ID. It does not record hidden reasoning. A live worker
+receives follow-up messages after its current model turn, using the same worker
+conversation. Stopped workers retain messages for their next run; sending a
+message does not start a run or reopen a completed task. Recent conversation
+history (up to 40 messages / 50,000 characters) is supplied when restarting.
+The full saved transcript remains available through `listTaskMessages`.
+
+```js
+await taskimatic.tools.call('sendAgentMessage', {
+    taskId: 'task_…', message: 'Make the second slice blue and update the Work Area.'
+});
+const conversation = await taskimatic.tools.call('listTaskMessages', {taskId: 'task_…'});
+```
+
+Workers automatically receive these four artifact and messaging tools, in
+addition to the task's selected tools. Their `taskId` defaults to the assigned
+task. Workers write artifacts into their own Work Area; the manager can read
+that output and its conversation by task ID. Explicit subagent messages and
+final turn replies appear separately in Messaging. Follow-up processing is
+bounded by the existing five-minute run deadline and a twelve-turn limit.
+A model completion report remains separate from the rendered artifact; generating
+HTML alone does not establish that its behavior has been verified.

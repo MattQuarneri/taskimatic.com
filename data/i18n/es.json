@@ -2,6 +2,9 @@
   "Lang": "Español",
   "ui": {
     "text": {
+      "planned": "Planificadas",
+      "plannedTasks": "Tareas planificadas",
+      "all": "Todas",
       "tapShareThenAddToHomeScreenAndAddIfTheOptionIsMissingOpenThisPageInSafariAndTryAgain": "Toca Compartir, luego Añadir a la pantalla de inicio y Añadir. Si no aparece la opción, abre esta página en Safari e inténtalo de nuevo.",
       "openYourBrowserSMenuAndChooseInstallAppOrAddToHomeScreenThenConfirmIfTheOptionIsMissi": "Abre el menú del navegador (⋮), elige Instalar aplicación o Añadir a la pantalla de inicio y confirma. Si no aparece la opción, abre esta página en Chrome.",
       "keepTaskimaticOnYourPhone": "Lleva Taskimatic en tu teléfono",
@@ -427,7 +430,17 @@
       "noGoal": "Sin meta",
       "plansForGoal": "Planes para esta meta",
       "goalsAndPlansFromWant": "Metas y planes de este deseo",
-      "turnWantIntoGoal": "Convierte este deseo en una meta"
+      "turnWantIntoGoal": "Convierte este deseo en una meta",
+      "includeAssociatedFiles": "Includes Associated Files",
+      "jsonDataFileHint": "a JSON data file will be used",
+      "zipDataFileHint": "a ZIP file which includes files you uploaded into the app will be used",
+      "ok": "OK",
+      "clearAllData": "Clear All Data",
+      "clearAllDataConfirm": "This will clear all your taskimatic data from the browser. If you have not exported your data it will all be lost. Proceed?",
+      "yes": "Yes",
+      "no": "No",
+      "dataTransferFailed": "Data {action} failed: {error}",
+      "invalidDataZip": "Choose a Taskimatic data ZIP containing workspace data and associated files."
     }
   },
   "error": {

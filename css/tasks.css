@@ -965,7 +965,7 @@ task-item { display: block; }
         box-shadow: 0 -3px 12px rgba(24, 36, 43, 0.09);
         overflow: visible;
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(5, minmax(0, 1fr));
         gap: 5px;
         margin: 0;
         box-sizing: border-box;

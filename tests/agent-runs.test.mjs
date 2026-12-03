@@ -8,6 +8,7 @@ import { AgentToolbench, normalizeAgentTool } from '../js/agent-toolbench.js';
 function fixture() {
     const tasks = [normalizeTask({ id: 'task', text: 'Build', prompts: 'Implement', agentContext: 'Context', agentTools: ['example'], agentCriteria: 'Test it' })];
     const api = {
+        appendTaskMessage: async (id, input) => { const message = { id: `message_${tasks[0].agentMessages.length}`, createdAt: new Date().toISOString(), ...input }; tasks.find(t => t.id === id).agentMessages.push(message); return message; },
         listTasks: async () => structuredClone(tasks),
         createAgent: async ({ name }) => ({ id: 'agent', name }),
         updateTask: async (id, patch) => { const task = tasks.find(t => t.id === id); Object.assign(task, structuredClone(patch)); if (patch.status === 'done') task.activeTimers.agent = null; return structuredClone(task); },
@@ -188,4 +189,57 @@ test('a second tab cannot dispatch or recover a worker owned by the first tab', 
     await runs.cancel('task');
     resolve({ text: 'Late completion' });
     await promise;
+});
+
+test('manager follow-ups reach the same worker after its current turn and replies stay on the task', async () => {
+    const { api, tasks, runs } = fixture();
+    let resolveFirst;
+    const prompts = [];
+    runs.setFactory(async () => ({ run: async prompt => {
+        prompts.push(prompt);
+        if (prompts.length === 1) return new Promise(resolve => { resolveFirst = resolve; });
+        return { json: { completed: true, summary: 'Updated chart', evidence: ['Chart saved'] } };
+    } }));
+    await runs.start({ taskId: 'task' });
+    const promise = runs.active.get('task').promise;
+    await Promise.resolve();
+    const delivery = await runs.sendMessage({ taskId: 'task', message: 'Make the second slice blue.' });
+    assert.equal(delivery.delivery, 'queued');
+    resolveFirst({ text: 'First draft prepared.' });
+    await promise;
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1], /Make the second slice blue/);
+    assert.deepEqual(tasks[0].agentMessages.map(message => message.sender), ['manager', 'manager', 'subagent', 'subagent']);
+    assert.equal(tasks[0].status, 'done');
+});
+
+test('messages sent to a stopped task are saved and included in its next run', async () => {
+    const { tasks, runs } = fixture();
+    assert.equal((await runs.sendMessage({ taskId: 'task', message: 'Use a purple background.' }, 'user')).delivery, 'saved');
+    let prompt;
+    runs.setFactory(async () => ({ run: async text => { prompt = text; return { text: 'Here is a draft.' }; } }));
+    await runs.start({ taskId: 'task' });
+    await runs.active.get('task').promise;
+    assert.match(prompt, /user: Use a purple background/);
+    assert.equal(tasks[0].agentMessages[0].sender, 'user');
+});
+
+test('workers receive task output and messaging tools without manual selection', async () => {
+    const { api, tasks, runs } = fixture();
+    const names = ['renderTaskWorkArea', 'getTaskWorkArea', 'listTaskMessages', 'sendAgentMessage'];
+    api.tools.list = () => names.map(name => ({ name, parameters: { type: 'object', required: ['taskId'] }, annotations: {} }));
+    const calls = [];
+    api.tools.call = async (name, args) => { calls.push({ name, args }); return { saved: true }; };
+    let config;
+    runs.setFactory(async options => { config = options; return { run: async () => {
+        await config.tools.find(tool => tool.name === 'renderTaskWorkArea').handler({ html: '<h1>Draft</h1>' });
+        await config.tools.find(tool => tool.name === 'sendAgentMessage').handler({ message: 'The draft is ready.' });
+        return { text: 'Ready for review.' };
+    } }; });
+    await runs.start({ taskId: 'task' });
+    await runs.active.get('task').promise;
+    assert.deepEqual(config.tools.map(tool => tool.name), names);
+    assert.ok(config.tools.every(tool => !tool.inputSchema.required.includes('taskId')));
+    assert.equal(calls[0].args.taskId, 'task');
+    assert.equal(tasks[0].agentMessages.find(message => message.text === 'The draft is ready.').sender, 'subagent');
 });

@@ -639,6 +639,24 @@ class TaskWorkspace extends HTMLElement {
 
     whenIdle() { return this.mutationTail || Promise.resolve(); }
 
+    renderTaskWorkArea(...args) { return this.enqueueMutation(() => this._renderTaskWorkArea(...args)); }
+    appendTaskMessage(...args) { return this.enqueueMutation(() => this._appendTaskMessage(...args)); }
+
+    async _renderTaskWorkArea(id, input) {
+        if (typeof input.html !== 'string' || input.html.length > 1000000) throw new Error('Work Area HTML must be a string of at most 1,000,000 characters.');
+        const task = await this._updateTask(id, { agentWorkArea: { title: input.title || 'Work Area', html: input.html, updatedAt: nowISO() } }, { contentOnly: true });
+        return cloneValue(task.agentWorkArea);
+    }
+
+    async _appendTaskMessage(id, input) {
+        const task = this.tasks.find(task => task.id === id);
+        if (!task) throw new Error('Task not found.');
+        if (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 50000) throw new Error('Messages must contain 1–50,000 characters.');
+        const message = { id: uid('message'), sender: input.sender || 'manager', text: input.text, runId: input.runId || null, createdAt: nowISO() };
+        const updated = await this._updateTask(id, { agentMessages: [...(task.agentMessages || []), message] }, { contentOnly: true });
+        return cloneValue(updated.agentMessages.at(-1));
+    }
+
     createAgent(...args) { return this.enqueueMutation(() => this._createAgent(...args)); }
     deleteAgent(...args) { return this.enqueueMutation(() => this._deleteAgent(...args)); }
     addEntityAssociation(...args) { return this.enqueueMutation(() => this._addEntityAssociation(...args)); }
@@ -2569,7 +2587,7 @@ class TaskWorkspace extends HTMLElement {
             }
             updated.estimatedMinutes = estimate;
         }
-        for (const key of ['agentContext', 'agentTools', 'agentCriteria', 'agentRun']) if (key in patch) updated[key] = normalizeTask({ ...updated, [key]: patch[key] })[key];
+        for (const key of ['agentContext', 'agentTools', 'agentCriteria', 'agentRun', 'agentWorkArea', 'agentMessages']) if (key in patch) updated[key] = normalizeTask({ ...updated, [key]: patch[key] })[key];
         if ('prompts' in patch) updated.prompts = String(patch.prompts ?? '').slice(0, 50000);
         if ('notes' in patch) updated.notes = cleanString(patch.notes, 10000);
         if ('status' in patch) {
@@ -2592,7 +2610,10 @@ class TaskWorkspace extends HTMLElement {
         await this.persistTaskRecords(records);
         for (const actor of stoppedActors) this.emitChange(`${actor}-timer-stopped`, updated);
         if (stoppedActors.includes('human') && this.protectTaskId === id) this.closeProtectModal();
-        if (!options.quiet) this.renderAll();
+        if (options.contentOnly) {
+            // Artifact/message updates must not replace an editor containing unsaved typing.
+            this.querySelectorAll('task-item').forEach(item => { if (item.dataset.taskId === id) item._task = cloneValue(updated); });
+        } else if (!options.quiet) this.renderAll();
         else {
             this.querySelectorAll('task-item').forEach(item => {
                 if (item.dataset.taskId !== id) return;

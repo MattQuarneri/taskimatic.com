@@ -1,3 +1,4 @@
+import { openTaskAgentPanel } from './task-agent-panels.js';
 import { openAgentToolbench } from './agent-toolbench.js';
 import './task-sync-controls.js';
 import { isSyncing } from '../js/task-sync.js';
@@ -409,7 +410,7 @@ class TaskItem extends HTMLElement {
                 .agent-settings label { display: grid; gap: 4px; font-size: 12px; }
                 .agent-settings textarea, .agent-settings select { width: 100%; box-sizing: border-box; min-height: 60px; background: var(--panel, #fffdf7); color: var(--ink, #18242b); border: 1px solid #cfc8b8; border-radius: 6px; padding: 7px; }
                 .agent-result { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; margin: 0; }
-                .agent-run-actions { display: flex; gap: 8px; }
+                .agent-run-actions { display: flex; gap: 8px; flex-wrap: wrap; }
                 .notes, .prompts { display: block; width: 100%; min-height: 48px; max-height: 180px; resize: vertical; border: 1px solid #d6d0c3; border-radius: 0 8px 8px 8px; background: rgba(245,240,229,.55); padding: 8px; color: var(--ink, #18242b); font-size: var(--font-lg, 14px); line-height: 1.45; }
                 .footer { display: flex; align-items: end; justify-content: space-between; gap: 5px; margin: 5px 0 0 5px; }
                 .age { color: var(--muted, #697177); font: 650 var(--font-xs, 10px)/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -507,7 +508,7 @@ class TaskItem extends HTMLElement {
                     <label>Context<textarea class="agent-context" rows="4" maxlength="50000" placeholder="Background, project paths, relevant records and constraints"></textarea></label>
                     <label>Tools (select the tools this worker should receive)<select class="agent-tools" multiple size="7"></select></label>
                     <label>Completion criteria<textarea class="agent-criteria" rows="3" maxlength="10000" placeholder="What must be true, and how should the agent verify it?"></textarea></label>
-                    <div class="agent-run-actions"><button class="agent-run" type="button" ${done || tabled ? 'disabled' : ''}>Run agent</button><button class="agent-stop" type="button">Stop agent</button><button class="agent-open-tools" type="button">Toolbench</button></div>
+                    <div class="agent-run-actions"><button class="agent-run" type="button" ${done || tabled ? 'disabled' : ''}>Run agent</button><button class="agent-stop" type="button">Stop agent</button><button class="agent-open-tools" type="button">Toolbench</button><button class="agent-work-area" type="button">Work Area</button><button class="agent-messaging" type="button">Messaging</button></div>
                     <p class="agent-run-status" role="status"></p><pre class="agent-result"></pre>
                 </div></div>
                 <div id="task-associations-panel" role="tabpanel" tabindex="0" data-editor-panel="associations" aria-labelledby="task-associations-tab" hidden>
@@ -636,6 +637,8 @@ class TaskItem extends HTMLElement {
         this.shadowRoot.querySelector('.agent-run').disabled ||= run?.status === 'running';
         this.shadowRoot.querySelector('.agent-stop').disabled = run?.status !== 'running';
         this.shadowRoot.querySelector('.agent-run').onclick = () => { savePrompts(); saveAgent(); this.emit('task-agent-run'); };
+        this.shadowRoot.querySelector('.agent-work-area').onclick = () => openTaskAgentPanel(window.taskimatic, this._task.id, 'work');
+        this.shadowRoot.querySelector('.agent-messaging').onclick = () => openTaskAgentPanel(window.taskimatic, this._task.id, 'messages');
         this.shadowRoot.querySelector('.agent-stop').onclick = () => this.emit('task-agent-cancel');
         this.shadowRoot.querySelector('.agent-open-tools').onclick = async () => {
             openAgentToolbench(window.taskimatic.agentTools);

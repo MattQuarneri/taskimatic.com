@@ -2,7 +2,7 @@
 // Activate a complete shell immediately; existing pages keep their loaded code
 // until refreshed, so updates don't require closing every Taskimatic tab.
 const CACHE_PREFIX = 'taskimatic-tasks-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v12`;
+const CACHE_NAME = `${CACHE_PREFIX}v13`;
 const SHELL_ASSETS = [
     './index.html',
     './css/tasks.css',
@@ -21,6 +21,7 @@ const SHELL_ASSETS = [
     './js/agent-toolbench.js',
     './js/agent-runs.js',
     './webcomp/agent-toolbench.js',
+    './webcomp/task-agent-panels.js',
     './js/task-guidance.js',
     './js/task-assistant.js',
     './js/taskTimeConnector.js',

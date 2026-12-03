@@ -16,6 +16,7 @@ export function installTaskimaticAPI() {
         fileRepo: 'fileRepo.put(File), get(id), list(), exportZip(), importZip(Blob). File bytes are stored separately in OPFS; back them up as ZIP alongside workspace JSON.',
         dataModel: { schemaVersion: 4, collections: [...WORKSPACE_COLLECTIONS], relationships: { 'tasks.planId': 'Optional Plan ID', 'plans.goalId': 'Optional Goal ID', 'goals.wantId': 'Optional Want ID', 'plans.wantId': 'Optional Want ID', 'tasks.agentId': 'Optional named Agent ID' }, rollups: 'listPlans/listGoals/listWants expose derived effectiveAssociations; exports preserve own associations and parent links.' },
         methods: {
+            renderTaskWorkArea: { input: 'taskId, {html, title?}', returns: 'Saved Work Area artifact (HTML, title, updatedAt)' },
             createAgent: { input: '{ name }', returns: 'Named Agent' },
             listAgents: { input: 'none', returns: 'Named Agent[]' },
             deleteAgent: { input: 'id; allowed only with no assigned tasks', returns: '{ id, deleted }' },
@@ -63,6 +64,8 @@ export function installTaskimaticAPI() {
     const agentTools = new AgentToolbench(tools, () => window.taskimatic);
     const agentRuns = new AgentRuns(new Proxy({}, { get: (_target, key) => window.taskimatic[key] }));
     window.taskimatic = Object.freeze({
+        renderTaskWorkArea: (taskId, input) => tools.call('renderTaskWorkArea', { taskId, ...input }),
+        appendTaskMessage: async (taskId, input) => (await getWorkspace()).appendTaskMessage(taskId, input),
         agentTools,
         agentRuns,
         tools,

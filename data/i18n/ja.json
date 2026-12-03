@@ -2,6 +2,9 @@
   "Lang": "日本語",
   "ui": {
     "text": {
+      "planned": "計画済み",
+      "plannedTasks": "計画済みのタスク",
+      "all": "すべて",
       "tapShareThenAddToHomeScreenAndAddIfTheOptionIsMissingOpenThisPageInSafariAndTryAgain": "「共有」をタップし、「ホーム画面に追加」を選択して「追加」をタップします。項目が表示されない場合は、Safari でこのページを開き直してお試しください。",
       "openYourBrowserSMenuAndChooseInstallAppOrAddToHomeScreenThenConfirmIfTheOptionIsMissi": "ブラウザのメニュー（⋮）を開き、「アプリをインストール」または「ホーム画面に追加」を選択して確定します。項目が表示されない場合は、Chrome でこのページを開き直してください。",
       "keepTaskimaticOnYourPhone": "Taskimatic をスマートフォンに常備",
@@ -427,7 +430,17 @@
       "noGoal": "目標なし",
       "plansForGoal": "この目標のプラン",
       "goalsAndPlansFromWant": "この願いから生まれた目標とプラン",
-      "turnWantIntoGoal": "この願いを目標にする"
+      "turnWantIntoGoal": "この願いを目標にする",
+      "includeAssociatedFiles": "Includes Associated Files",
+      "jsonDataFileHint": "a JSON data file will be used",
+      "zipDataFileHint": "a ZIP file which includes files you uploaded into the app will be used",
+      "ok": "OK",
+      "clearAllData": "Clear All Data",
+      "clearAllDataConfirm": "This will clear all your taskimatic data from the browser. If you have not exported your data it will all be lost. Proceed?",
+      "yes": "Yes",
+      "no": "No",
+      "dataTransferFailed": "Data {action} failed: {error}",
+      "invalidDataZip": "Choose a Taskimatic data ZIP containing workspace data and associated files."
     }
   },
   "error": {

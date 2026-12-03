@@ -2,6 +2,9 @@
   "Lang": "Українська",
   "ui": {
     "text": {
+      "planned": "Заплановані",
+      "plannedTasks": "Заплановані завдання",
+      "all": "Усі",
       "tapShareThenAddToHomeScreenAndAddIfTheOptionIsMissingOpenThisPageInSafariAndTryAgain": "Торкніться «Поділитися», потім «На початковий екран» і «Додати». Якщо цієї опції немає, відкрийте цю сторінку в Safari та спробуйте знову.",
       "openYourBrowserSMenuAndChooseInstallAppOrAddToHomeScreenThenConfirmIfTheOptionIsMissi": "Відкрийте меню браузера (⋮) і виберіть «Встановити додаток» або «Додати на головний екран», потім підтвердьте. Якщо опції немає, відкрийте цю сторінку в Chrome.",
       "keepTaskimaticOnYourPhone": "Збережіть Taskimatic на своєму телефоні",
@@ -427,7 +430,17 @@
       "noGoal": "Без цілі",
       "plansForGoal": "Плани для цієї цілі",
       "goalsAndPlansFromWant": "Цілі та плани з цього бажання",
-      "turnWantIntoGoal": "Перетворити це бажання на ціль"
+      "turnWantIntoGoal": "Перетворити це бажання на ціль",
+      "includeAssociatedFiles": "Includes Associated Files",
+      "jsonDataFileHint": "a JSON data file will be used",
+      "zipDataFileHint": "a ZIP file which includes files you uploaded into the app will be used",
+      "ok": "OK",
+      "clearAllData": "Clear All Data",
+      "clearAllDataConfirm": "This will clear all your taskimatic data from the browser. If you have not exported your data it will all be lost. Proceed?",
+      "yes": "Yes",
+      "no": "No",
+      "dataTransferFailed": "Data {action} failed: {error}",
+      "invalidDataZip": "Choose a Taskimatic data ZIP containing workspace data and associated files."
     }
   },
   "error": {

@@ -2,6 +2,9 @@
   "Lang": "한국어",
   "ui": {
     "text": {
+      "planned": "계획됨",
+      "plannedTasks": "계획된 작업",
+      "all": "전체",
       "tapShareThenAddToHomeScreenAndAddIfTheOptionIsMissingOpenThisPageInSafariAndTryAgain": "'공유'를 탭한 다음 '홈 화면에 추가' 및 '추가'를 선택하세요. 해당 옵션이 없으면 Safari에서 이 페이지를 열고 다시 시도하세요.",
       "openYourBrowserSMenuAndChooseInstallAppOrAddToHomeScreenThenConfirmIfTheOptionIsMissi": "브라우저 메뉴(⋮)를 열고 '앱 설치' 또는 '홈 화면에 추가'를 선택한 후 확인하세요. 해당 옵션이 없으면 Chrome에서 이 페이지를 여세요.",
       "keepTaskimaticOnYourPhone": "스마트폰에 Taskimatic 설치하기",
@@ -427,7 +430,17 @@
       "noGoal": "목표 없음",
       "plansForGoal": "이 목표의 계획",
       "goalsAndPlansFromWant": "이 바람의 목표와 계획",
-      "turnWantIntoGoal": "이 바람을 목표로 바꾸기"
+      "turnWantIntoGoal": "이 바람을 목표로 바꾸기",
+      "includeAssociatedFiles": "Includes Associated Files",
+      "jsonDataFileHint": "a JSON data file will be used",
+      "zipDataFileHint": "a ZIP file which includes files you uploaded into the app will be used",
+      "ok": "OK",
+      "clearAllData": "Clear All Data",
+      "clearAllDataConfirm": "This will clear all your taskimatic data from the browser. If you have not exported your data it will all be lost. Proceed?",
+      "yes": "Yes",
+      "no": "No",
+      "dataTransferFailed": "Data {action} failed: {error}",
+      "invalidDataZip": "Choose a Taskimatic data ZIP containing workspace data and associated files."
     }
   },
   "error": {

@@ -13,11 +13,18 @@ export class AgentRuns {
         });
         if (!acquired) throw new Error('This task has a running agent in another tab.');
     }
+    async sendMessage({ taskId, message }, sender = 'manager', runId = null) {
+        const saved = await this.api.appendTaskMessage(taskId, { text: message, sender, runId: runId || this.active.get(taskId)?.run?.id || null });
+        const state = this.active.get(taskId);
+        const queued = sender !== 'subagent' && state && !state.finishing && !state.controller.signal.aborted && state.acceptingMessages !== false;
+        if (queued) state.inbox.push(saved);
+        return { message: saved, delivery: queued ? 'queued' : 'saved', detail: queued ? 'The worker will read this after its current model turn.' : 'Saved to task messaging. Start the task agent to continue the conversation.' };
+    }
     async start({ taskId, name, parentTaskId = null }, depth = 0) {
         if (!this.factory) throw new Error('Connect Meme before starting a subagent.');
         if (depth >= 3 || this.active.size >= 4) throw new Error('Subagent limit reached (4 concurrent runs, 3 levels).');
         if (this.active.has(taskId)) throw new Error('This task already has a running agent.');
-        const state = { controller: new AbortController(), depth, parentTaskId, mock: false, finishing: false };
+        const state = { controller: new AbortController(), depth, parentTaskId, mock: false, finishing: false, inbox: [], acceptingMessages: true };
         this.active.set(taskId, state); // Reserve before the first await to prevent duplicate starts.
         try {
             await this.claim(taskId, state);
@@ -28,6 +35,7 @@ export class AgentRuns {
             state.run = run;
             await this.api.updateTask(taskId, { agentId: agent.id, associations: [...task.associations.filter(a => a.type !== 'agent'), { type: 'agent', value: agent.name }], agentRun: run });
             await this.api.startTimer(taskId, 'agent');
+            await this.api.appendTaskMessage(taskId, { sender: 'manager', runId: run.id, text: `Assignment: ${task.text}\n\n${task.prompts || 'Carry out the assigned task.'}\n\nContext:\n${task.agentContext || ''}\n\nCompletion criteria:\n${task.agentCriteria || 'Report completed work with evidence.'}`.slice(0, 50000) });
             // A returned run ID lets the coordinator keep working while the child runs.
             state.timeout = setTimeout(() => this.cancel(taskId, 'failed', 'Agent exceeded the five-minute run limit.').catch(console.warn), 5 * 60 * 1000);
             state.timeout.unref?.();
@@ -42,25 +50,42 @@ export class AgentRuns {
     }
     async execute(taskId, task, state) {
         try {
-            const allowed = new Set(task.agentTools);
+            const ownTools = ['renderTaskWorkArea', 'getTaskWorkArea', 'listTaskMessages', 'sendAgentMessage'];
+            const allowed = new Set([...task.agentTools, ...ownTools]);
             const tools = this.api.tools.list().filter(tool => allowed.has(tool.name)).map(tool => ({
-                ...tool, inputSchema: tool.parameters, effect: tool.annotations.readOnly ? 'none' : 'unsafe',
+                ...tool, inputSchema: ownTools.includes(tool.name) ? { ...tool.parameters, required: (tool.parameters.required || []).filter(key => key !== 'taskId') } : tool.parameters, effect: tool.annotations.readOnly ? 'none' : 'unsafe',
                 handler: async args => {
                     if (state.controller.signal.aborted) throw new Error('Agent run stopped.');
                     const current = (await this.api.listTasks({ status: 'all' })).find(t => t.id === taskId);
                     if (!current || current.status === 'done' || current.tabled) throw new Error('Task no longer available for agent work.');
-                    const result = tool.name === 'createSubagent'
+                    if (ownTools.includes(tool.name)) args = { ...args, taskId: args.taskId || taskId };
+                    if (tool.name === 'renderTaskWorkArea' && args.taskId !== taskId) throw new Error('Render this worker’s artifacts into its assigned task Work Area.');
+                    const result = tool.name === 'sendAgentMessage'
+                        ? await this.sendMessage(args, args.taskId === taskId ? 'subagent' : 'manager', state.run.id)
+                        : tool.name === 'createSubagent'
                         ? await this.start({ ...args, parentTaskId: taskId }, state.depth + 1)
                         : await this.api.tools.call(tool.name, args);
                     if (result?.mock || result?.implemented === false) state.mock = true;
                     return result;
                 }
             }));
-            state.worker = await this.factory({ name: state.run.id, systemPrompt: `${task.prompts || 'Carry out the assigned task.'}\n\nCompletion criteria:\n${task.agentCriteria || 'Report what you accomplished and evidence. Never claim mock actions happened.'}\n\nFinish with a JSON object: {"completed": boolean, "summary": string, "evidence": string[]}. Set completed true only when the completion criteria are met and evidence identifies actual results. Otherwise explain the blocker in summary.`, tools });
+            state.worker = await this.factory({ name: state.run.id, systemPrompt: `${task.prompts || 'Carry out the assigned task.'}\n\nCompletion criteria:\n${task.agentCriteria || 'Report what you accomplished and evidence. Never claim mock actions happened.'}\n\nYour task ID is ${taskId}. Use renderTaskWorkArea({html, title}) for rendered artifacts: charts, webpages, documents and interactive output. It accepts a free HTML div or a complete document with CSS and JavaScript. This persists the artifact separately from your final response. Use sendAgentMessage({message}) to speak to the managing agent and listTaskMessages({}) to read the task conversation; these tools default to your task. Get any needed clarification through messages. Do not treat merely rendering HTML as evidence that the artifact works.\n\nFinish with a JSON object: {"completed": boolean, "summary": string, "evidence": string[]}. Set completed true only when the completion criteria are met and evidence identifies actual results. Otherwise explain the blocker in summary.`, tools });
             if (state.controller.signal.aborted) return;
-            const result = await state.worker.run(`Task: ${task.text}\n\nContext:\n${task.agentContext}`, { signal: state.controller.signal, maxIterations: 12, maxTokens: 4096 });
-            if (state.controller.signal.aborted) return;
-            if (result == null || result.error || result.aborted || (result.stopReason && result.stopReason !== 'end')) throw new Error(result?.error?.message || result?.error || 'Agent did not complete its request.');
+            const history = (task.agentMessages || []).slice(-40).map(message => `${message.sender}: ${message.text}`).join('\n\n').slice(-50000);
+            let prompt = `Task: ${task.text}\n\nContext:\n${task.agentContext}\n\nPrevious task conversation:\n${history}`;
+            let result;
+            let rounds = 0;
+            while (true) {
+                if (++rounds > 12) throw new Error('Agent conversation reached its 12-turn limit.');
+                result = await state.worker.run(prompt, { signal: state.controller.signal, maxIterations: 12, maxTokens: 4096 });
+                if (state.controller.signal.aborted) return;
+                if (result == null || result.error || result.aborted || (result.stopReason && result.stopReason !== 'end')) throw new Error(result?.error?.message || result?.error || 'Agent did not complete its request.');
+                const reply = typeof result === 'string' ? result : result.text || (typeof result.message?.content === 'string' ? result.message.content : '') || (result.json ? JSON.stringify(result.json) : 'Agent finished its turn without a text reply.');
+                await this.api.appendTaskMessage(taskId, { sender: 'subagent', runId: state.run.id, text: String(reply).slice(0, 50000) });
+                if (state.controller.signal.aborted) return;
+                if (!state.inbox.length) { state.acceptingMessages = false; break; }
+                prompt = `New task messages from the managing agent or user:\n${state.inbox.splice(0).map(message => `${message.sender}: ${message.text}`).join('\n\n')}\n\nContinue the task using this follow-up. Update its Work Area as needed, then return your completion report.`;
+            }
             let report = result.json || result;
             if (typeof report.completed !== 'boolean') {
                 const text = typeof result === 'string' ? result : result.text || result.message?.content || '';
@@ -85,6 +110,9 @@ export class AgentRuns {
             clearTimeout(state.timeout);
             state.releaseLock?.();
             this.active.delete(taskId);
+            if (status === 'failed' || status === 'cancelled') {
+                await this.api.appendTaskMessage(taskId, { sender: 'system', runId: run.id, text: status === 'failed' ? `Agent failed: ${error}` : 'Agent run cancelled.' });
+            }
             return run;
         } catch (error) { state.finishing = false; throw error; }
     }
@@ -124,6 +152,7 @@ export function registerAgentTools(api, bench, runs) {
     register('deleteAgentTool', 'Delete an editable Agent Toolbench tool.', { ...obj({ toolName: str }), required: ['toolName'] }, args => bench.remove(args.toolName));
     register('createSubagent', 'Start an independent Meme worker for an open task using its Agent prompt, context, tools and completion criteria. Assigns an Agent association and starts its agent clock. Returns immediately with a run ID. Mock actions require review; successful real runs complete the task.', { ...obj({ taskId: str, name: str }), required: ['taskId'] }, args => runs.start(args));
     register('cancelSubagent', 'Cancel a task worker and its children and stop their clocks. Already completed tool effects are retained.', { ...obj({ taskId: str }), required: ['taskId'] }, args => runs.cancel(args.taskId));
+    register('sendAgentMessage', 'Send a task-bound message to its subagent. An active worker reads it after its current model turn. With no active worker, the message is saved for its next run. Replies are available through listTaskMessages.', { ...obj({ taskId: str, message: str }), required: ['taskId', 'message'] }, args => runs.sendMessage(args));
     register('getSubagent', 'Get a task worker’s saved status and result.', { ...obj({ taskId: str }), required: ['taskId'] }, async args => {
         const task = (await api.listTasks({ status: 'all' })).find(task => task.id === args.taskId);
         if (!task) throw new Error('Task not found.');
